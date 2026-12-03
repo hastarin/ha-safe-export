@@ -3,6 +3,10 @@ updates:
   # Python dependencies in pyproject.toml
   - package-ecosystem: "pip"
     directory: "/"
+    # Only raise a floor when the current range excludes the new release.
+    # Floor-only bumps add nothing (installs already resolve to the latest)
+    # and clash with Home Assistant's exact pins in the `ha` test extra.
+    versioning-strategy: "increase-if-necessary"
     schedule:
       interval: "weekly"
       day: "friday"
