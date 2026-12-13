@@ -14,6 +14,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Integration icon.** `custom_components/safe_export/brand/` holds `icon.png` (256 px) and `icon@2x.png` (512 px), rendered from `icon.svg`: a navy shield with an orange rim around a battery with three charge bars. Home Assistant 2026.3+ serves brand images from this folder for custom integrations, replacing the "icon not available" placeholder.
 - **The integration now has its own version, separate from `__version__`.** `manifest.json` goes to 1.7.1 for the icon, and GitHub releases are tagged with the integration version, so an integration-only change no longer forces a dataset schema bump. `__version__` stays 1.7.0 and keeps tracking the dataset schema. The `manifest.json`/`__version__` equality check added in 1.7.0 is removed from `tests/test_sync.py`.
 
+### Removed
+
+- **The Node-RED flow and its JavaScript copy of the model (stage 3 of #53, issue #56).** The `safe_export` integration has made the live export decision since the 2026-12-11 cutover (#55), so `tools/nodered-flow.json`, `docs/NODERED.md` and `tests/test_flow_parity.py` are deleted, and the model logic now exists only in `src/model.py` and its bundled copy. `tests/test_sync.py` drops its flow checks and keeps the `config.yaml`/`conftest.py`/`coefficients.json` and bundled-`model.py` checks. `tests_ha/test_predictor.py` now checks the integration's predictor against `src/model.py`'s `predict()` at every confidence level instead of against the flow, and no longer needs Node.js. `CLAUDE.md`, `README.md`, `docs/SPEC.md`, `docs/DECISIONS.md`, `docs/DATASET.md`, `docs/TEMPLATE_SENSORS.md`, `docs/analysis/LIVE_INTEGRATION.md`, the integration README and the `work-issue` skill describe the integration as the only live path. No behaviour change: the integration's code changes are comments and docstrings only, so its version stays 1.7.2.
+
 ## [1.7.0] — 2026-11-07
 
 First GitHub release, and the first version of the `safe_export` integration offered through the Home Assistant Marketplace.

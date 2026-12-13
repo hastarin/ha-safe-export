@@ -1,25 +1,24 @@
-# Live Integration (Node-RED + Home Assistant)
+# Live Integration (Home Assistant)
 
-How the Phase 2 model is wired into a running battery-export deployment. This is the
-**Phase 3 surface** — the chain between `predict()` (via `tools/nodered-flow.json`) and the
-battery actually exporting to grid. Documented 2026-05-31 from a live HA-database audit;
-the automation/script bodies live in the user's HA config (not in this repo).
+How the Phase 2 model is wired into a running battery-export deployment.
+This is the **Phase 3 surface**: the chain between `predict()` and the battery actually exporting to grid.
+The model runs inside Home Assistant as the `safe_export` custom integration ([`custom_components/safe_export/`](../../custom_components/safe_export/README.md)), which bundles a byte-identical copy of `src/model.py`.
+It replaced a Node-RED flow (issues #53–#56); the flow's history is in `CHANGELOG.md` and git.
+Documented 2026-05-31 from a live HA-database audit and updated for the integration in December 2026; the automation and script bodies live in the user's HA config, not in this repo.
 
-> The Node-RED flow is the low-cost stand-in for the eventual native HA integration. It is
-> meant to mirror `src/model.py` exactly (see CLAUDE.md "Model coefficients are duplicated
-> in two places"). This doc covers the **plumbing around** the model, not the model itself.
+> This doc covers the **plumbing around** the model, not the model itself.
 
-## The five model inputs (Node-RED reads these at ~18:00)
+## The five model inputs (the integration reads these at 18:00)
 
-The "Four-zone model" function node in `tools/nodered-flow.json` reads exactly five HA sensors:
+The integration reads exactly five HA sensors, chosen in its config flow:
 
-| `msg.*`       | Entity                                              | Meaning                              | Source                        |
+| Input         | Entity                                              | Meaning                              | Source                        |
 | ------------- | --------------------------------------------------- | ------------------------------------ | ----------------------------- |
 | `temp`        | `sensor.overnight_forecast_temp_mean`               | Mean overnight temp, 6pm–11am window | Truganina hourly **forecast** |
 | `humidity`    | `sensor.overnight_forecast_humidity_mean`           | Mean overnight humidity, same window | Truganina hourly **forecast** |
 | `solcast_kwh` | `sensor.solcast_pv_forecast_forecast_tomorrow`      | Tomorrow's PV forecast (cloud proxy) | Solcast                       |
 | `soc`         | `sensor.byd_battery_box_premium_hv_state_of_charge` | Live battery SoC %                   | Fronius/BYD                   |
-| `minSoc`      | `sensor.byd_battery_box_premium_hv_soc_minimum`     | Battery min-SoC cutoff %             | Fronius/BYD                   |
+| `min_soc`     | `sensor.byd_battery_box_premium_hv_soc_minimum`     | Battery min-SoC cutoff %             | Fronius/BYD                   |
 
 `temp`/`humidity` are **trigger-based template sensors** evaluated at 08:59 / 11:59 / 17:59
 local (plus HA start / template reload). At 17:59 each averages the hourly forecast over
@@ -27,39 +26,27 @@ local (plus HA start / template reload). At 17:59 each averages the hourly forec
 the Truganina forecast, **not** BOM. See the temperature-source warning in `DATASET.md` and the
 "model-quality benchmark, not a live-performance predictor" decision in `DECISIONS.md`.
 
-The flow computes `available = (soc − minSoc)/100 × BATTERY_KWH`, subtracts the model's
-`consumption + buffer`, and emits the **P50** safe-export figure (Wh) as `msg.payload`.
+The integration computes `available = (soc/100 − min_soc/100) × capacity`, subtracts the model's `consumption + buffer`, and publishes the **P50** safe-export figure (Wh) as `sensor.safe_export_p50`.
 
-### Fallback and fail-closed behaviour (added 2026-07-04, issue #11)
+### Fallback and fail-closed behaviour
 
-Only **`temp`, `soc`, `minSoc`** are hard-required. `solcast_kwh` and `humidity` are
-soft-required — missing either falls back to a temp-only OLS variant
-(`H_TEMP_ONLY`/`C_TEMP_ONLY` in the flow, mirroring `heating_temp_only`/`cooling_temp_only`
-in `src/model.py`), exactly like `_predict_consumption` does. The fallback is invisible to
-the HA helpers except via `model_info`, which names the variant used.
+Only **`temp`, `soc`, `min_soc`** are hard-required.
+`solcast_kwh` and `humidity` are soft-required: missing either falls back to the temp-only OLS variant (`heating_temp_only`/`cooling_temp_only` in `src/model.py`), and `model_variant` on `sensor.safe_export_detail` names the variant used.
 
-If any of the three hard-required inputs is `NaN` (sensor unavailable/unknown), the flow
-**fails closed**: it writes `zone: "error"`, a `reason` string, a fresh `updated_at`
-timestamp, and **`safe_export = 0`** at every confidence level, instead of the previous
-behaviour of returning `null` and leaving `input_number.safe_export_wh` /
-`input_text.safe_export_detail` holding the prior night's values. `node.error()` is still
-called so the failure is visible in the Node-RED debug sidebar. This closes the
-silent-stale gap: `automation.grid_export_start_at_scheduled_time`'s `target > 0` guard now
-reliably sees 0 and skips the export session on a failed prediction, rather than possibly
-acting on stale data from a previous successful run.
+If any of the three hard-required inputs is unavailable, or the model raises, the integration **fails closed**: it publishes zone `error`, a `reason`, a fresh run timestamp, and **0 Wh** at every confidence level, never the previous night's value.
+`automation.grid_export_start_at_scheduled_time`'s `target > 0` guard then sees 0 and skips the export session.
+The Node-RED flow behaved the same way from 2026-07-04 (issue #11).
 
 ## The export execution chain (HA side)
 
-The flow does **not** drive the battery directly. It writes a result; a chain of HA helpers,
-automations, and scripts decides whether and how to export.
+The integration does **not** drive the battery directly.
+It publishes a result; a chain of HA helpers, automations, and scripts decides whether and how to export.
 
-1. **Node-RED** writes the P50 figure directly to `input_number.safe_export_wh` and a compact
-   JSON summary to `input_text.safe_export_detail` (~18:00), as two separate action calls.
-2. **`automation.grid_export_copy_forecast_to_target`** watches `input_text.safe_export_detail`,
-   but **only acts in the 17:55–18:05 window**. It copies `p50` from the JSON (clamped to
-   0–6000 Wh) into `input_number.grid_export_target_wh`; invalid JSON or a missing `p50` writes 0.
-   It triggers on the detail text because its `at` timestamp changes on every run, whereas a
-   repeated forecast leaves `safe_export_wh` unchanged and fires nothing.
+1. **The `safe_export` integration** runs at 18:00 and publishes `sensor.safe_export_p50` (Wh), `sensor.safe_export_detail` (zone, with every input and level as attributes) and `sensor.safe_export_last_run` (a timestamp that changes on every run).
+   After an HA restart all three come back with their last values and `restored: true` until the next run.
+2. **`automation.grid_export_copy_forecast_to_target`** triggers on `sensor.safe_export_last_run`, but **only acts in the 17:55–18:05 window** and only when none of the three sensors has `restored: true`.
+   It copies `sensor.safe_export_p50` (clamped to 0–6000 Wh) into `input_number.grid_export_target_wh`; a missing or non-numeric value writes 0.
+   The restored guard stops a restart inside the window from re-copying the previous night's value.
 3. **`automation.grid_export_start_at_scheduled_time`** fires at the time stored in
    `input_datetime.grid_export_start_time` (currently 18:01) and calls `script.grid_export_start`
    **only if** target > 0, SoC is above the min, and the end time is still in the future.
@@ -81,20 +68,19 @@ automations, and scripts decides whether and how to export.
   populates them; the scheduled-start automation just fires at whatever they currently hold.
 - **There are multiple, independent SoC floors — they do not agree.** Keep them distinct:
   - `src/model.py`: a fixed 10% reserve baked into the model.
-  - `nodered-flow.json`: the BYD `minSoc` sensor (10% normally; 20% only while
+  - the `safe_export` integration: the BYD `min_soc` sensor (10% normally; 20% only while
     `input_boolean.storm_mode` on, via `automation.storm_mode_adjust_battery_min_soc`).
   - the export subsystem's own `input_number.grid_export_min_soc` (50%) — the floor the
     discharge scripts stop at.
 - **Why winter export is ~0 and that is correct:** on cold evenings the heating-zone
-  consumption forecast exceeds `available`, so the flow legitimately outputs 0; the
+  consumption forecast exceeds `available`, so the model legitimately outputs 0; the
   `target > 0` guard then prevents a session. Verified end-to-end for 2026-05-30
   (forecast temp 9.3 °C, SoC 96.2%, minSoc 10% → need ~14.3 kWh > 11.9 kWh available → 0).
 
 ### Freshness backstop: the sunrise reset (added 2026-07-04, issue #37)
 
-The copy automation (step 2 above) only runs in the 17:55–18:05 window, so a stale
-`safe_export_detail` value from a previous night could in principle be propagated into
-`input_number.grid_export_target_wh` if Node-RED or the HA websocket were down at 18:00.
+The copy automation (step 2 above) only acts in the 17:55–18:05 window, so if no run
+happened at 18:00 nothing is copied, and the target would otherwise keep whatever it held.
 
 This freshness risk is mitigated upstream by an HA automation (in the owner's HA config,
 not this repo) that **resets `input_number.grid_export_target_wh` to 0 at sunrise**.
@@ -102,10 +88,10 @@ It deliberately has no HA-start trigger, because that zeroed a running session.
 
 This is the freshness defence for the chain:
 
-- It re-zeroes the export target before each day's window, so a failed or stale Node-RED run
+- It re-zeroes the export target before each day's window, so a failed or missing run
   cannot leave an export sized on old data in place for the next evening.
-- Only a fresh in-window copy (step 2, 17:55–18:05) repopulates it — and only from a freshly
-  written `safe_export_detail`.
+- Only a fresh in-window copy (step 2, 17:55–18:05) repopulates it — and only from a run that
+  happened after any restart (`restored: false`).
 - The copy automation therefore does not need its own timestamp-freshness check; the daily
   reset is the single source of truth for "is this target from today?".
 

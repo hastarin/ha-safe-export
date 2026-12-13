@@ -11,10 +11,9 @@
 
 Predict the maximum amount of energy that can be safely exported from a home battery during the evening peak, without leaving the home short before solar recovers the next morning.
 
-> **Status:** Phase 3 (Home Assistant integration) underway.
-> Phases 1 (data extraction) and 2 (modelling) are complete.
-> A Node-RED flow has run the model live at P50 confidence since 2026-05-22.
-> The custom integration in `custom_components/safe_export/` is now shadowing it before cutover.
+> **Status:** all three phases are complete.
+> The custom integration in `custom_components/safe_export/` has made the live 6pm export decision at P50 since 2026-12-11.
+> It replaced a Node-RED flow that ran the model live from 2026-05-22 (issues #53–#56).
 
 ---
 
@@ -91,7 +90,7 @@ ha-safe-export/
 ├── TODO.md               ← Working notes and live-testing follow-ups
 ├── hacs.json             ← Marketplace (formerly HACS) custom-repository metadata for the integration
 ├── custom_components/
-│   └── safe_export/      ← Home Assistant integration: runs predict() at 6pm (replacing Node-RED, issue #53)
+│   └── safe_export/      ← Home Assistant integration: runs predict() at 6pm
 ├── config/
 │   ├── config.example.yaml ← Template config
 │   └── config.yaml         ← gitignored; your sensor names, coefficients, and history
@@ -100,7 +99,6 @@ ha-safe-export/
 │   ├── DATASET.md        ← Data contract: schema, sensors, formulas, validation samples
 │   ├── DECISIONS.md      ← Rationale log for design choices (read before changing them)
 │   ├── TEMPLATE_SENSORS.md ← Overnight forecast template sensors the model reads
-│   ├── NODERED.md        ← Setting up the Node-RED flow (being retired)
 │   ├── MANUAL_PREDICTION.md ← Calling predict() by hand
 │   └── analysis/         ← Background analysis docs (model selection, schema evolution)
 ├── src/
@@ -114,13 +112,12 @@ ha-safe-export/
 │   ├── fixtures.py       ← Known-good values for three validation days
 │   ├── test_extract.py   ← Extraction fixture tests
 │   ├── test_model.py     ← Model unit and regression tests
-│   └── test_sync.py      ← Enforces coefficient parity across config.yaml/conftest.py/nodered-flow.json/model.py/coefficients.json
+│   └── test_sync.py      ← Enforces coefficient parity across config.yaml/conftest.py/coefficients.json and the bundled model.py
 ├── tests_ha/             ← Integration tests under Home Assistant's test harness (separate Python 3.14 venv)
 ├── tools/
 │   ├── backtest.py       ← Economic backtest; outputs backtest_report.html/.json
 │   ├── retrain.py        ← Refits the four-zone model from the dataset
-│   ├── midday_usage.py   ← Seasonal household usage over the 11:00–14:00 free-power window
-│   └── nodered-flow.json ← Live Node-RED flow: runs predict() at 6pm, writes to HA helpers
+│   └── midday_usage.py   ← Seasonal household usage over the 11:00–14:00 free-power window
 ├── data/                 ← gitignored; holds the dataset DB
 └── pyproject.toml
 ```
@@ -133,7 +130,6 @@ ha-safe-export/
 | [`docs/DATASET.md`](docs/DATASET.md)                     | The data contract — every column, every sensor, every formula, three validation fixtures |
 | [`docs/DECISIONS.md`](docs/DECISIONS.md)                 | Why each significant design choice was made; rejected alternatives; evidence             |
 | [`docs/TEMPLATE_SENSORS.md`](docs/TEMPLATE_SENSORS.md)   | The overnight forecast temperature and humidity template sensors                         |
-| [`docs/NODERED.md`](docs/NODERED.md)                     | Installing and updating the Node-RED flow (being retired)                                |
 | [`docs/MANUAL_PREDICTION.md`](docs/MANUAL_PREDICTION.md) | Calling `predict()` by hand from the command line or Python                              |
 | [`CLAUDE.md`](CLAUDE.md)                                 | Standing context for AI agents (Claude Code, etc.) — gotchas and conventions             |
 
@@ -141,11 +137,11 @@ The `DECISIONS.md` log is the most important one to consult before changing how 
 
 ## Phases
 
-| Phase                  | Deliverable                                                                                                                                                                                         | Status       |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
-| **1. Data extraction** | `src/extract.py` builds an incrementally-updateable SQLite dataset (see `src/schema.sql` for the current version); passes three validation fixtures                                                 | **Complete** |
-| **2. Modelling**       | `src/model.py` — four-zone linear consumption model with calibrated P90/P95 uncertainty bounds; `predict()` callable for Phase 3                                                                    | **Complete** |
-| **3. HA integration**  | Node-RED flow live at P50 confidence since 2026-05-22. The `safe_export` custom integration is installed from the Home Assistant Marketplace and shadowing the flow before cutover (issues #53–#56) | **Underway** |
+| Phase                  | Deliverable                                                                                                                                                                                                     | Status       |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| **1. Data extraction** | `src/extract.py` builds an incrementally-updateable SQLite dataset (see `src/schema.sql` for the current version); passes three validation fixtures                                                             | **Complete** |
+| **2. Modelling**       | `src/model.py` — four-zone linear consumption model with calibrated P90/P95 uncertainty bounds; `predict()` callable for Phase 3                                                                                | **Complete** |
+| **3. HA integration**  | The `safe_export` custom integration, installed from the Home Assistant Marketplace, runs the model at 6pm and has made the live export decision since 2026-12-11; it replaced a Node-RED flow (issues #53–#56) | **Complete** |
 
 ## Setup
 
@@ -181,7 +177,7 @@ Not required — agents fall back to plain `gh` (or native GitHub MCP tools, in 
 
 The [`safe_export` integration](custom_components/safe_export/README.md) runs the model at 6pm and publishes the result as sensors.
 It needs two overnight forecast template sensors: see [Home Assistant template sensors](docs/TEMPLATE_SENSORS.md).
-The Node-RED flow it replaces is documented in [Node-RED automation](docs/NODERED.md), and [Manual prediction](docs/MANUAL_PREDICTION.md) shows how to call `predict()` by hand.
+[Manual prediction](docs/MANUAL_PREDICTION.md) shows how to call `predict()` by hand.
 
 ## Requirements
 

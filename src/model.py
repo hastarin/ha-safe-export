@@ -16,8 +16,8 @@ consumption profile shows 19–21 °C is already on the cooling upslope (~6.8 kW
 so the mild table consistently sits *above* the warm-boundary table. This is
 correct, not a bug: "mild" is a retained misnomer for what is really a
 low-cooling shoulder. Bands were reviewed against the profile on 2026-05-22 and
-kept at 17/19/21; renaming was rejected as cosmetic churn across two model
-implementations (this file, tools/nodered-flow.json).
+kept at 17/19/21; renaming was rejected as cosmetic churn across what were then
+two model implementations (this file and the since-retired Node-RED flow).
 See DECISIONS.md "Zone bands retained at 17/19/21 after retraining".
 
 Coefficients and percentile tables are loaded from config.yaml.
@@ -98,17 +98,15 @@ class PredictResult:
 
 
 # Ratios of P50/P75/P90 to P95 of heating-zone |residual| (recomputed 2026-05-22
-# from the post-fix dataset; drift from prior was negligible). Mirrored in the
-# Node-RED flow's CONF ladder — keep in sync (see CLAUDE.md). tools/retrain.py
+# from the post-fix dataset; drift from prior was negligible). tools/retrain.py
 # imports this to report drift against freshly recomputed ratios.
 CONFIDENCE_SCALE: dict[float, float] = {0.50: 0.33, 0.75: 0.58, 0.90: 0.88, 0.95: 1.00}
 
 # Floor on the OLS point estimate (heating/cooling zones only). Non-binding on
 # current data — see DECISIONS.md "Consumption-floor clamp on OLS zones" — it
 # exists purely to guard against a pathological post-retrain coefficient set
-# extrapolating to a near-zero or negative consumption estimate. Mirrored in
-# the Node-RED flow's `Math.max(1, baseConsumption)` — keep in sync (see
-# CLAUDE.md). Empirical-table zones (warm_boundary, mild) are never clamped.
+# extrapolating to a near-zero or negative consumption estimate.
+# Empirical-table zones (warm_boundary, mild) are never clamped.
 MIN_CONSUMPTION_KWH: float = 1.0
 
 

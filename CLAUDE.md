@@ -9,10 +9,10 @@ The example template is `config/config.example.yaml`.
 
 ## Current phase
 
-**Phase 3: Home Assistant integration — underway.**
+**Phase 3: Home Assistant integration — live.**
 Phase 1 (data extraction) and Phase 2 (modelling, `src/model.py` four-zone predictor + `predict()`, economic backtest in `tools/backtest.py`) are both complete.
-The dataset is at **schema v1.7.0** — Phase 3 work has begun adding the live-flow forecast inputs (`forecast_temp_mean`/`forecast_humidity_mean`, v1.5.0 → v1.6.0) so the dataset can eventually be scored on the same forecast the live flow decides on; v1.7.0 dropped the misleading `curtailment_likely` flag.
-Full deployment is deferred to September 2026.
+The `safe_export` custom integration (`custom_components/safe_export/`) has made the live 6pm export decision since the 2026-12-11 cutover; the Node-RED flow it replaced was removed in issue #56.
+The dataset is at **schema v1.7.0** — Phase 3 work added the live forecast inputs (`forecast_temp_mean`/`forecast_humidity_mean`, v1.5.0 → v1.6.0) so the dataset can eventually be scored on the same forecast the live predictor decides on; v1.7.0 dropped the misleading `curtailment_likely` flag.
 
 The dataset DB is the contract between Phase 1 and Phase 2; the trained model + `predict()` function is the contract between Phase 2 and Phase 3.
 
@@ -21,7 +21,7 @@ The dataset DB is the contract between Phase 1 and Phase 2; the trained model + 
 - `docs/SPEC.md` — what we're predicting and the success criteria
 - `docs/DATASET.md` — **the canonical data spec.** Sensor mappings, window definitions, column formulas, validation samples
 - `docs/DECISIONS.md` — why each design choice was made (do not "improve" these without strong justification and discussion)
-- `docs/analysis/` — background analysis docs useful for modelling context: `ENERGY_ANALYSIS.md` (three-zone model selection rationale, statistical findings), `PHASE_1_SCHEMA_UPDATE.md` (sensor coverage and schema evolution log), and `LIVE_INTEGRATION.md` (Phase 3 deployment surface: the five Node-RED model-input sensors, the `grid_export_*` execution chain, and the long-term-statistics recording requirement)
+- `docs/analysis/` — background analysis docs useful for modelling context: `ENERGY_ANALYSIS.md` (three-zone model selection rationale, statistical findings), `PHASE_1_SCHEMA_UPDATE.md` (sensor coverage and schema evolution log), and `LIVE_INTEGRATION.md` (Phase 3 deployment surface: the integration's five model-input sensors, the `grid_export_*` execution chain, and the long-term-statistics recording requirement)
 
 ## Live Home Assistant access via MCP (optional, local-only)
 
@@ -33,8 +33,8 @@ Before using it, check whether its tool descriptions/instructions say write tool
 Prefer `ha-mcp` over hand-rolled SQLite queries against `home-assistant_v2.db` for:
 
 - **Gotcha #6 audits** — "is sensor X actually in long-term `statistics`, and does it have recent/gapless rows?" Use `ha_get_history(source="statistics", entity_ids=[...], period="day")` instead of joining `statistics_meta` manually; it returns clean labeled series with local-time metadata already applied.
-- **Reconstructing what the live flow decided on a past night** — pull the five model-input sensors (`docs/analysis/LIVE_INTEGRATION.md`) directly by entity_id via `ha_get_history(source="statistics", ...)`, no `statistics_meta` id lookup needed.
-- **Current entity state/config lookups** — e.g. disambiguating sensors (there are two `byd…state_of_charge` entities; only the unsuffixed one is what `nodered-flow.json` reads), checking an automation/script/helper body, or confirming a sensor exists at all. Use `ha_search` / `ha_get_state` / `ha_config_get_automation` rather than grepping the HA DB's `states_meta`/`statistics_meta` tables.
+- **Reconstructing what the live predictor decided on a past night** — pull the five model-input sensors (`docs/analysis/LIVE_INTEGRATION.md`) directly by entity_id via `ha_get_history(source="statistics", ...)`, no `statistics_meta` id lookup needed.
+- **Current entity state/config lookups** — e.g. disambiguating sensors (there are two `byd…state_of_charge` entities; only the unsuffixed one is what the integration is configured to read), checking an automation/script/helper body, or confirming a sensor exists at all. Use `ha_search` / `ha_get_state` / `ha_config_get_automation` rather than grepping the HA DB's `states_meta`/`statistics_meta` tables.
 
 Still use the raw `home-assistant_v2.db` (via `home-assistant-db` MCP or direct sqlite) for:
 
@@ -89,9 +89,9 @@ The `state` column is the raw meter reading; `sum` is the HA-corrected cumulativ
 Always use `sum`.
 Window energy = `sum(end) − sum(start)`.
 
-### 6. The live flow depends on 5 sensors being in long-term `statistics` — verify before trusting any live audit
+### 6. The live predictor depends on 5 sensors being in long-term `statistics` — verify before trusting any live audit
 
-The live Node-RED predictor (`tools/nodered-flow.json`) reads exactly **5 input sensors**: `overnight_forecast_temp_mean`, `overnight_forecast_humidity_mean`, `solcast_pv_forecast_forecast_tomorrow`, `byd…state_of_charge`, `byd…soc_minimum`.
+The live predictor (the `safe_export` integration) reads exactly **5 input sensors**: `overnight_forecast_temp_mean`, `overnight_forecast_humidity_mean`, `solcast_pv_forecast_forecast_tomorrow`, `byd…state_of_charge`, `byd…soc_minimum`.
 To reconstruct or backtest what the live system actually decided on a past night, **all five must be in long-term `statistics`** (the `states` table only retains ~8 days).
 Do not assume a sensor is recorded just because it exists — check `statistics_meta` for it.
 A sensor that exists in `states` but not `statistics`, or that goes `unknown`/`unavailable` at the top of the hour, will leave gaps you cannot recover.
@@ -100,7 +100,7 @@ If the `ha-mcp` server is connected (see "Live Home Assistant access via MCP" ab
 
 **Also: the live temp input is a _forecast_ (Truganina hourly), not BOM.**
 The dataset's `bom_temp_mean` is BOM **actuals** over the same 6pm–11am window — a _different source_.
-Never substitute `bom_temp_mean` for the live flow input when reasoning about what the flow output; they can differ by several °C, which flips the export decision.
+Never substitute `bom_temp_mean` for the live input when reasoning about what the live predictor output; they can differ by several °C, which flips the export decision.
 See `docs/DECISIONS.md` ("model-quality benchmark, not a live-performance predictor") and `docs/analysis/LIVE_INTEGRATION.md`.
 
 ## Conventions
@@ -120,7 +120,7 @@ See `docs/DECISIONS.md` ("model-quality benchmark, not a live-performance predic
 - Use the Bash tool (not PowerShell) for shell commands in this project.
 - When writing commit messages, NEVER add your agent name as co-author or mention agent involvement.
 - When writing or substantially editing long Markdown files (`docs/*.md` and this `CLAUDE.md`), put each full sentence on its own line — preserve normal Markdown structure, but avoid wrapping multiple sentences onto one physical line.
-- When fixing a bug in extraction or model logic, reproduce it first: write a failing test (extend the relevant module under `tests/` — `fixtures.py`, `test_extract.py`, `test_model.py`, `test_flow_parity.py`, `test_sync.py` and five others — or add a minimal repro if none of the existing fixtures cover it) before writing the fix, so the fix is proven against the real defect rather than a guess.
+- When fixing a bug in extraction or model logic, reproduce it first: write a failing test (extend the relevant module under `tests/` — `fixtures.py`, `test_extract.py`, `test_model.py`, `test_sync.py` and five others — or add a minimal repro if none of the existing fixtures cover it) before writing the fix, so the fix is proven against the real defect rather than a guess.
 - `config/config.yaml` is gitignored because it contains personal sensor names, battery details, and absence-period history. Never print/echo its contents, paste it into a commit message, PR body, or issue, or otherwise let its values leave the local session.
 - Route open-ended searches ("find where X is defined", "which files reference Y") through the `Explore` subagent rather than reading/grepping files directly in the main thread. Its results come back as a short summary instead of full file dumps, which keeps the main session's context small — this matters because sessions in this repo run long (extraction, modelling, tests, docs all in one sitting) and unnecessary full-file reads are what drives context/token usage up, not skills or agents themselves. Reserve direct Read/Grep for when you already know the exact file and location.
 - Prefer minimal, scoped edits. Do not over-engineer, add subagents, or edit correct sentences unless explicitly asked.
@@ -174,24 +174,24 @@ GitHub release tags are therefore integration versions only; `__version__` is no
 
 ## Model coefficients are duplicated in three places — keep them in sync
 
-The four-zone model is implemented **twice** (Python and JavaScript), and the Python copy is also bundled into the integration.
-Any change to coefficients, percentile tables, or buffers must be applied to all three or they silently diverge:
+The four-zone model is implemented once, in Python, and bundled into the integration.
+Its numbers are hand-copied into three places, which must change together or they silently diverge:
 
-1. `src/model.py` + `config/config.yaml` — the canonical Python predictor (the Phase 2→3 contract). `config.yaml` holds the numbers; `tests/conftest.py` carries a synced copy used by the tests.
-2. `tools/nodered-flow.json` — the **live** 6pm export automation. Embeds coefficients inline in the "Four-zone model" function node.
-3. `custom_components/safe_export/` — the Home Assistant integration replacing Node-RED (issue #53). `coefficients.json` holds the numbers; `model.py` is a byte-identical copy of `src/model.py` (copy it over after any `src/model.py` change).
+1. `config/config.yaml` — the canonical numbers read by `src/model.py` (the Phase 2→3 contract).
+2. `tests/conftest.py` — a synced copy used by the tests.
+3. `custom_components/safe_export/coefficients.json` — the numbers the live integration runs on.
 
-Retrain with `tools/retrain.py` (needs the `tools` extra — `pip install -e ".[tools]"`, numpy), review, then update `config.yaml`, `tests/conftest.py`, `nodered-flow.json`, and `custom_components/safe_export/coefficients.json` together.
+`custom_components/safe_export/model.py` is a byte-identical copy of `src/model.py`; copy it over after any `src/model.py` change.
+The confidence buffer-scale ladder `{0.50: 0.33, 0.75: 0.58, 0.90: 0.88, 0.95: 1.00}` and the consumption floor live only in `src/model.py` and its bundled copy.
+
+Retrain with `tools/retrain.py` (needs the `tools` extra — `pip install -e ".[tools]"`, numpy), review, then update `config.yaml`, `tests/conftest.py` and `custom_components/safe_export/coefficients.json` together.
 `retrain.py`'s output includes a consumption-floor check (`MIN_CONSUMPTION_KWH`, see `docs/DECISIONS.md` "Consumption-floor clamp on OLS zones") — if it reports the floor would bind on any historical night, the fit is suspect; investigate before deploying.
 
-Sync between `config.yaml`/`tests/conftest.py`, `nodered-flow.json`, `coefficients.json`, the bundled `model.py`, and the `model.py` confidence ladder is enforced by `tests/test_sync.py`.
+Sync between `config.yaml`/`tests/conftest.py`, `coefficients.json` and the bundled `model.py` is enforced by `tests/test_sync.py`.
 The integration's own tests live in `tests_ha/` and need the `ha` extra in a separate Python 3.14 Linux/WSL venv (Home Assistant does not run on Windows); `pytest tests_ha` skips in the main venv.
 
-**Redeploy after editing these:** changing `nodered-flow.json` in the repo does NOT update what is running.
-You must re-import the flow into Node-RED for changes to take effect.
-
-`tools/nodered-flow.json` is intended to **faithfully mirror `src/model.py`** — it is the low-cost stand-in for the eventual Home Assistant integration, so it should reproduce the canonical model exactly (coefficients, percentile tables, buffers, and the confidence buffer-scale ladder `{0.50: 0.33, 0.75: 0.58, 0.90: 0.88, 0.95: 1.00}`).
-Do not let it drift into its own operating policy; if behaviour needs to change, change `model.py` and propagate.
+**Redeploy after editing these:** changing the integration in the repo does NOT update what is running.
+Bump the integration version, publish a release, install the update from the Marketplace and restart Home Assistant (see "Version bumping" above).
 
 ## When in doubt, ask
 
