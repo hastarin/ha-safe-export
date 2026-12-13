@@ -1,6 +1,6 @@
 # Home Assistant template sensors
 
-The temperature and humidity inputs come from two trigger-based template sensors, used by both the `safe_export` integration and the Node-RED flow.
+The temperature and humidity inputs come from two trigger-based template sensors, used by the `safe_export` integration.
 
 The model needs overnight mean temperature and humidity derived from the hourly weather forecast. Add these trigger-based template sensors to your HA `configuration.yaml` (or a package YAML file). They call `weather.get_forecasts` on a schedule and average the 6pm–11am window.
 

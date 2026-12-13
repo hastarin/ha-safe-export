@@ -321,6 +321,21 @@ The extraction script detects likely new gaps automatically: a large energy imba
 
 **Rationale:** Building an HA integration first would conflate two unrelated risks: (1) does our methodology produce a useful predictor, and (2) does our integration package work in HACS. By keeping Phase 1 standalone, we can iterate on the extraction logic against fixtures without HA in the loop, then reuse the same `extract.py` and `predict.py` functions inside the integration in Phase 3.
 
+### The model runs only in the Home Assistant integration; Node-RED retired
+
+**Decision:** The `safe_export` custom integration, which bundles a byte-identical copy of `src/model.py`, is the only live implementation of the model.
+The Node-RED flow (`tools/nodered-flow.json`) and its JavaScript copy of the model were removed (issues #53–#56).
+**Status:** Locked.
+
+**Rationale:** Two implementations had to be kept in sync by hand, guarded by a coefficient-parity test and a Node.js parity harness.
+Running `src/model.py` itself inside Home Assistant removes the JavaScript copy, so a retrain changes one data file (`coefficients.json`) instead of a function node that also had to be re-imported.
+The integration matched the flow on every compared night during a shadow week (#54), and ran two real export nights after cutover (#55) before the flow was removed.
+
+**Alternatives considered:** Keep Node-RED installed with the flow disabled as a fallback (rejected: the flow would drift from the model after the next retrain, so it would not be a safe fallback, and it kept the sync burden). Keep the flow file in the repo for reference (rejected: git history keeps it).
+
+**Consequences:** Rolling back to the flow is no longer a quick switch; it would mean restoring the flow from git and resyncing its coefficients.
+The mild zone had not yet run live on the integration when the flow was removed.
+
 ---
 
 ## Modelling (Phase 2)
@@ -368,7 +383,7 @@ With no predictive signal, an OLS regression in this band is no better than a me
 | 17–18    | 5.92 (min) |     | 21–22    | 7.41       |
 | 18–19    | 6.01       |     | 22–23    | 8.10       |
 
-**"Mild" is a retained misnomer.** The 19–21 °C band is really a _low-cooling shoulder_, not a sweet spot. Renaming it was rejected: the zone name is hardcoded in two independent model implementations (`src/model.py`, `tools/nodered-flow.json`) plus `config.py`/`config.yaml` fields and tests, so a rename is pure cosmetic churn against the Phase 2→3 contract. The misnomer is instead documented in code (`src/model.py` module docstring + inline comment).
+**"Mild" is a retained misnomer.** The 19–21 °C band is really a _low-cooling shoulder_, not a sweet spot. Renaming it was rejected: the zone name was then hardcoded in two independent model implementations (`src/model.py` and the since-retired Node-RED flow) plus `config.py`/`config.yaml` fields and tests, so a rename is pure cosmetic churn against the Phase 2→3 contract. The misnomer is instead documented in code (`src/model.py` module docstring + inline comment).
 
 **Alternatives considered:**
 
@@ -617,7 +632,7 @@ Do **not** switch the empirical zones (warm boundary, mild) to P75 for now.
   The year-long figures use BOM actuals before May 2026, when the forecast inputs were not yet recorded, so they are optimistic.
 
 **Rationale:** On the risky nights, the 50% floor does roughly what P75-for-empirical-zones would do, with no model change.
-P75-for-empirical-zones would mean changing `model.py`, `config.yaml` and `nodered-flow.json` in sync.
+P75-for-empirical-zones would mean changing `model.py` (and its bundled copy), `config.yaml` and `coefficients.json` in sync.
 Neither option protects heating-zone nights: on 2026-10-03 (13.8 °C forecast, 1.04 kWh exported, the cap not binding) the battery still reached the 10% floor and imported 563 Wh.
 That is one night in eight weeks, against a heating model that runs high on average, so it does not justify action.
 If heating-zone floor hits become regular, the fix is a larger heating buffer, not a P75 switch for the empirical zones.

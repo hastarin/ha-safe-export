@@ -1,5 +1,5 @@
 {
-  "_comment": "Four-zone model coefficients. Refit 2026-05-22 with tools/retrain.py. A fork replaces this one file after retraining on its own history. Keys are the src/config.py ModelConfig fields; tests/test_sync.py checks them against tests/conftest.py and tools/nodered-flow.json.",
+  "_comment": "Four-zone model coefficients. Refit 2026-05-22 with tools/retrain.py. A fork replaces this one file after retraining on its own history. Keys are the src/config.py ModelConfig fields; tests/test_sync.py checks them against tests/conftest.py.",
   "fitted": "2026-05-22",
   "model": {
     "heating_intercept": 22.5759,

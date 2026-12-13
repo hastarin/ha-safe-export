@@ -1,8 +1,8 @@
 """Run the bundled four-zone model for every confidence level, failing closed.
 
 This module has no Home Assistant dependencies: it takes plain numbers (or None
-for an unavailable input) and returns a result shaped like the Node-RED flow's
-`msg.result`, so the shadow comparison against Node-RED is like-for-like.
+for an unavailable input) and returns a result shaped like the retired Node-RED
+flow's `msg.result`, which kept the stage 1 shadow comparison like-for-like.
 """
 
 from __future__ import annotations
@@ -97,12 +97,11 @@ class RunResult:
 
 
 def _round_half_up(value: float) -> int:
-    """Round a non-negative Wh value half up, as the Node-RED flow's Math.round does.
+    """Round a non-negative Wh value half up, as the retired Node-RED flow's Math.round did.
 
     Rounding to 6 dp first absorbs float noise on exact half-Wh ties: e.g. 25 °C
     with no humidity at SoC 100 % gives exactly 252.5 Wh, which model.py's order
-    of operations lands at 252.4999999999982 and the flow's at 252.5000000000013.
-    Without this the two would publish 252 and 253.
+    of operations lands at 252.4999999999982. Without this it would publish 252.
     """
     return math.floor(round(value, 6) + 0.5)
 
