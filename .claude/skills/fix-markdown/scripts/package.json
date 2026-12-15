@@ -1,0 +1,9 @@
+{
+  "name": "fix-markdown-scripts",
+  "private": true,
+  "type": "module",
+  "description": "Dependencies for align_tables.mjs. Install from inside this folder with: npm ci --omit=dev --no-audit --no-fund",
+  "dependencies": {
+    "string-width": "8.3.0"
+  }
+}

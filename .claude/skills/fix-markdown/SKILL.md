@@ -16,11 +16,18 @@ Work only on the files in scope (the ones named, edited, or failing) — never `
 1. **Diagnose.** `npx --yes markdownlint-cli2 <files>` to get the current error list.
    Respect the project's config (`.markdownlint-cli2.jsonc` / `.markdownlint.jsonc`) — don't second-guess disabled rules.
 2. **Auto-fix.** `npx --yes markdownlint-cli2 --fix <files>` handles most whitespace/blank-line/list rules.
-3. **Tables (MD060 or any misaligned pipes).** Run the bundled script — do not edit pipes or padding by hand under any circumstances:
+3. **Tables (MD060 or any misaligned pipes).** First check the project's MD060 style in its markdownlint config.
+   If it is `compact` or `tight`, **skip the script** — it produces the `aligned` style and would add MD060 errors.
+   Step 2's `--fix` already repairs those styles, so re-run step 1 and carry on.
+   If MD060 is `aligned`, or its style is unset and the lint output shows alignment errors, run the bundled script:
 
    ```bash
-   python <skill-dir>/scripts/align_tables.py <files>
+   (cd <skill-dir>/scripts && npm ci --omit=dev --no-audit --no-fund)   # first run only
+   node <skill-dir>/scripts/align_tables.mjs <files>
    ```
+
+   Install from inside the scripts folder with `npm ci`, never `npm install --prefix`.
+   `<skill-dir>` is often reached through a link (`~/.claude/skills` is a junction to `~/.agents/skills`), and `npm install` through a link rewrites the tracked `package-lock.json` with machine-specific relative paths; `npm ci --prefix` through a link fails outright.
 
    It re-renders every table in the file with columns padded to the widest cell, preserving alignment colons, indentation, cell content, and the file's line-ending convention (CRLF/LF) exactly.
    `--check` mode previews without writing.
@@ -34,11 +41,24 @@ Work only on the files in scope (the ones named, edited, or failing) — never `
 
 ## Why the script instead of Prettier
 
-`npx prettier --write` also aligns tables, but it reformats the *whole file* (bullets, escapes, emphasis), producing diff noise in carefully formatted docs.
+`npx prettier --write` also aligns tables, but it reformats the *whole file* (bullets, escapes, emphasis, numbering, blank lines), producing diff noise in carefully formatted docs.
 The script touches only table padding — byte-identical everywhere else, and idempotent.
 Fall back to Prettier only if the script declines a table (it skips blocks that aren't strictly `| ... |` rows with a delimiter line).
 
+## Optional: whole-file Prettier pass
+
+Only when the user asks for the whole file to be normalised, or the project already formats Markdown with Prettier:
+
+```bash
+npx --yes prettier --parser markdown --write <files>
+```
+
+Then re-run step 5.
+Expect a large diff, and check the result still satisfies the project's markdownlint config (for example, one-sentence-per-line files are left alone, but list markers and emphasis style change).
+
 ## Notes
 
-- The script measures width with `len()`, deliberately not display width — markdownlint compares character columns, so this is exactly what the linter checks. Tables with CJK/emoji will lint clean but may look uneven in an editor.
+- The script measures width with `string-width` (display width), the same package markdownlint's MD060 uses, so emoji and CJK count as two columns and such tables lint clean.
+  Padding by code-point count instead (Python's `len()`/`ljust`) fails MD060 on those tables.
+  `scripts/package.json` pins `string-width` to the version markdownlint-cli2 ships; bump them together.
 - Escaped pipes (`\|`) are treated as cell content; unescaped pipes inside code spans delimit cells, matching GitHub's own parser.
