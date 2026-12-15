@@ -71,3 +71,5 @@ tools/backtest_report.json
 !.claude/skills/
 .mcp.json
 .lavish/
+# --- Skill script dependencies ---
+node_modules/
