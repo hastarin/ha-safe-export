@@ -71,6 +71,13 @@ class BacktestParams:
     # BacktestConfig.wear_cost_per_kwh). None disables wear-adjusted columns
     # entirely — opt-in, since most installs won't have configured it.
     wear_cost_per_kwh: float | None = None
+    # How a simulated target drains the battery (issue #74; see BacktestConfig).
+    # The defaults reproduce the original tool: drain = target, nothing capped.
+    export_clamp_wh: float | None = None
+    export_floor_frac: float | None = None
+    execution: str = "battery"
+    conversion_loss_frac: float = 0.0
+    evening_load_wh: float = 0.0
 
     @classmethod
     def from_config(cls, cfg: Config, *, start: date, end: date) -> "BacktestParams":
@@ -87,6 +94,11 @@ class BacktestParams:
             end=end,
             absence_periods=cfg.absence_periods,
             wear_cost_per_kwh=cfg.backtest.wear_cost_per_kwh,
+            export_clamp_wh=cfg.backtest.export_clamp_wh,
+            export_floor_frac=cfg.backtest.export_floor_frac,
+            execution=cfg.backtest.execution,
+            conversion_loss_frac=cfg.backtest.conversion_loss_frac,
+            evening_load_wh=cfg.backtest.evening_load_wh,
         )
 
     @property
@@ -164,7 +176,8 @@ def load_rows(db_path: str) -> dict[str, dict]:
     rows = conn.execute("""
         SELECT date, soc_at_6pm, min_soc_overnight, max_soc_prev_daylight,
                bom_temp_mean, bom_humidity_mean, solcast_forecast_tomorrow_wh,
-               consumption_wh, evening_grid_export_wh, data_gap
+               consumption_wh, evening_grid_export_wh, evening_grid_import_wh,
+               evening_solar_wh, data_gap
         FROM daily_observations
         WHERE (data_gap = 0 OR data_gap IS NULL)
           AND soc_at_6pm IS NOT NULL
@@ -185,20 +198,65 @@ def adjusted_soc(row: dict) -> float:
     return soc
 
 
+def battery_side_evening_export_wh(row: dict) -> float:
+    """The battery's share of the night's real 6–9pm grid export (Wh, ≥ 0).
+
+    `export − import − solar` over 18–21h equals battery discharge minus house
+    load, i.e. what the battery delivered beyond the load. It goes negative on
+    nights the battery only covered load, which is not export, so it is floored
+    at 0. Rows without the schema 1.8.0 split fall back to the whole grid export.
+    """
+    export_wh = row.get("evening_grid_export_wh") or 0.0
+    import_wh = row.get("evening_grid_import_wh")
+    solar_wh = row.get("evening_solar_wh")
+    if import_wh is None or solar_wh is None:
+        return float(export_wh)
+    return max(0.0, export_wh - import_wh - solar_wh)
+
+
 def baseline_trough_soc(row: dict, soc_used: float, params: BacktestParams) -> float:
     """Reconstruct the no-export overnight SoC trough (%) for this night.
 
     `min_soc_overnight` is what actually happened — but it is depressed by any
-    real battery-to-grid export during the peak. Add that energy back (via
-    `evening_grid_export_wh`) to recover the trough that *would* have occurred
-    with no deliberate export. Also shift by the full-charge adjustment applied
-    to the 6pm SoC (`soc_used − soc_at_6pm`), since a higher start lifts the whole
-    overnight trajectory — including the trough — by the same amount.
+    real battery-to-grid export during the peak. Add back the battery's share of
+    that export (`battery_side_evening_export_wh`, grossed up by the conversion
+    loss) to recover the trough that *would* have occurred with no deliberate
+    export; the evening PV share never came out of the battery. Also shift by the
+    full-charge adjustment applied to the 6pm SoC (`soc_used − soc_at_6pm`), since
+    a higher start lifts the whole overnight trajectory — including the trough —
+    by the same amount.
     """
     delta_full_charge = soc_used - row["soc_at_6pm"]
-    evening_export_wh = row.get("evening_grid_export_wh") or 0
-    trough = row["min_soc_overnight"] + delta_full_charge + (evening_export_wh / params.battery_wh) * 100.0
+    add_back_wh = battery_side_evening_export_wh(row) * (1.0 + params.conversion_loss_frac)
+    trough = row["min_soc_overnight"] + delta_full_charge + (add_back_wh / params.battery_wh) * 100.0
     return min(100.0, trough)
+
+
+def battery_drain_wh(
+    target_wh: float, row: dict, soc_used: float, params: BacktestParams
+) -> float:
+    """Battery energy (Wh) a 6–9pm export target drains, under `params.execution`.
+
+    The clamp caps the target first, wherever it is measured.
+    `battery` execution measures the target at the battery's DC counter, which
+    already includes conversion losses, so drain = target.
+    `grid` execution measures it at the grid meter, so the night's evening PV
+    covers part of it: drain = (target − evening PV) × (1 + loss), at least 0.
+    The export floor then stops the session when the SoC reaches it, after the
+    evening load the battery also carries (`evening_load_wh`).
+    """
+    target = target_wh
+    if params.export_clamp_wh is not None:
+        target = min(target, params.export_clamp_wh)
+    if params.execution == "grid":
+        pv_wh = row.get("evening_solar_wh") or 0.0
+        drain = max(0.0, target - pv_wh) * (1.0 + params.conversion_loss_frac)
+    else:
+        drain = target
+    if params.export_floor_frac is not None:
+        above_floor_wh = (soc_used / 100.0 - params.export_floor_frac) * params.battery_wh
+        drain = min(drain, max(0.0, above_floor_wh - params.evening_load_wh))
+    return max(0.0, drain)
 
 
 def accum_night(
@@ -206,8 +264,10 @@ def accum_night(
 ) -> None:
     """Record one night's economics using the SoC-trough metric.
 
-    `trough_soc` is the reconstructed no-export overnight trough (%). Exporting
-    `export_wh` at 6–9pm lowers the whole trajectory, so the simulated trough is
+    `trough_soc` is the reconstructed no-export overnight trough (%). `export_wh`
+    is the battery energy the export drains (`battery_drain_wh`), which is also
+    what earns revenue: the evening PV share would have exported anyway. Draining
+    it at 6–9pm lowers the whole trajectory, so the simulated trough is
     `trough_soc − export_wh/capacity`. A shortfall (grid buyback) is charged only
     for the portion that pushes the trough below the HARD floor — and only the
     *extra* breach the export causes (a night that was already short with no
@@ -298,7 +358,7 @@ def run_model_scenario(
         result = predict(inp, cfg)
         accum_night(
             monthly, ym,
-            export_wh=result.safe_export_wh,
+            export_wh=battery_drain_wh(result.safe_export_wh, row, soc, params),
             trough_soc=baseline_trough_soc(row, soc, params),
             params=params,
         )
@@ -345,7 +405,7 @@ def run_rolling_scenario(
         export_wh  = max(0.0, avail_wh - avg_consumption_wh)
 
         accum_night(
-            monthly, ym, export_wh=export_wh,
+            monthly, ym, export_wh=battery_drain_wh(export_wh, row, soc, params),
             trough_soc=baseline_trough_soc(row, soc, params), params=params,
         )
         d += timedelta(days=1)
@@ -410,7 +470,7 @@ def run_blended_scenario(
 
         accum_night(
             monthly, ym,
-            export_wh=export_wh,
+            export_wh=battery_drain_wh(export_wh, row, adjusted_soc(row), params),
             trough_soc=baseline_trough_soc(row, adjusted_soc(row), params),
             params=params,
         )
@@ -445,7 +505,7 @@ def run_seasonal_fixed_scenario(
         export_wh  = max(0.0, avail_wh - fixed_wh)
 
         accum_night(
-            monthly, ym, export_wh=export_wh,
+            monthly, ym, export_wh=battery_drain_wh(export_wh, row, soc, params),
             trough_soc=baseline_trough_soc(row, soc, params), params=params,
         )
         d += timedelta(days=1)

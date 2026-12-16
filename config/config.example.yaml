@@ -76,6 +76,15 @@ backtest:
   # battery_replacement_cost_aud: 13000        # your best current replacement quote
   # battery_throughput_warranty_kwh: 42690     # cumulative kWh throughput warranty
 
+  # Optional: how a simulated export target drains the battery. Omitted, the
+  # whole target comes off the battery with no clamp, floor or loss.
+  # execution: battery            # "battery" (target measured at the battery) or
+  #                               # "grid" (at the grid meter; evening PV covers part)
+  # export_clamp_wh: 6000         # cap on the export target
+  # export_floor_frac: 0.50       # SoC at which the export session stops
+  # evening_load_wh: 1350         # load the battery carries before that stop
+  # conversion_loss_frac: 0.035   # battery-to-grid conversion loss
+
 model:
   # Four-zone model coefficients (zone bands: 17/19/21 °C on forecast overnight mean temp).
   # The values below are placeholders — replace with your own fitted coefficients from

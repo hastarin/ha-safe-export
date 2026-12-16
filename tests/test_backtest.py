@@ -346,3 +346,124 @@ def test_build_registry_season_tags_only_on_b_f_e(test_cfg, seasonal_medians):
     registry = bt.build_registry(test_cfg, seasonal_medians)
     tagged = {s.key for s in registry if s.season_tag is not None}
     assert tagged == {"B", "F", "E"}
+
+
+# ---------------------------------------------------------------------------
+# Battery-side evening export, execution modes, clamp and floor (issue #74)
+# ---------------------------------------------------------------------------
+# A 15 Dec-shaped night on the 13.8 kWh battery: 4995 Wh grid export, 0 import,
+# 3161 Wh evening PV, so the battery-side evening export is 1834 Wh.
+
+DEC15 = {
+    "soc_at_6pm": 100.0, "min_soc_overnight": 30.0,
+    "evening_grid_export_wh": 4995.0, "evening_grid_import_wh": 0.0,
+    "evening_solar_wh": 3161.0,
+}
+
+
+def test_battery_side_evening_export_subtracts_import_and_solar():
+    assert bt.battery_side_evening_export_wh(DEC15) == pytest.approx(1834.0)
+
+
+def test_battery_side_evening_export_floored_at_zero():
+    # No-export night: the battery only covered load, which is not export.
+    row = {"evening_grid_export_wh": 0.0, "evening_grid_import_wh": 40.0, "evening_solar_wh": 500.0}
+    assert bt.battery_side_evening_export_wh(row) == 0.0
+
+
+def test_battery_side_evening_export_falls_back_to_grid_export_without_columns():
+    # Pre-1.8.0 rows lack the split; keep the old whole-export behaviour.
+    assert bt.battery_side_evening_export_wh({"evening_grid_export_wh": 690.0}) == 690.0
+    assert bt.battery_side_evening_export_wh({}) == 0.0
+
+
+def test_baseline_trough_soc_adds_back_battery_side_only(params_13800):
+    # 30 + 1834/13800*100 = 43.29, not 30 + 4995/13800*100 = 66.20.
+    assert bt.baseline_trough_soc(DEC15, soc_used=100.0, params=params_13800) == pytest.approx(
+        30.0 + 1834.0 / 13800.0 * 100.0
+    )
+
+
+def test_baseline_trough_soc_add_back_includes_conversion_loss():
+    params = bt.BacktestParams(battery_wh=13800.0, conversion_loss_frac=0.035)
+    assert bt.baseline_trough_soc(DEC15, soc_used=100.0, params=params) == pytest.approx(
+        30.0 + 1834.0 * 1.035 / 13800.0 * 100.0
+    )
+
+
+def test_battery_drain_battery_execution_is_target():
+    params = bt.BacktestParams(battery_wh=13800.0, execution="battery", conversion_loss_frac=0.035)
+    assert bt.battery_drain_wh(4995.0, DEC15, 100.0, params) == pytest.approx(4995.0)
+
+
+def test_battery_drain_grid_execution_nets_evening_pv_and_adds_loss():
+    params = bt.BacktestParams(battery_wh=13800.0, execution="grid", conversion_loss_frac=0.035)
+    assert bt.battery_drain_wh(4995.0, DEC15, soc_used=100.0, params=params) == pytest.approx(
+        1834.0 * 1.035
+    )
+
+
+def test_battery_drain_grid_execution_zero_when_pv_covers_target():
+    params = bt.BacktestParams(battery_wh=13800.0, execution="grid")
+    assert bt.battery_drain_wh(2000.0, DEC15, soc_used=100.0, params=params) == 0.0
+
+
+def test_battery_drain_clamped():
+    params = bt.BacktestParams(battery_wh=13800.0, export_clamp_wh=6000.0)
+    assert bt.battery_drain_wh(8000.0, DEC15, 100.0, params) == pytest.approx(6000.0)
+    grid = bt.BacktestParams(battery_wh=13800.0, export_clamp_wh=6000.0, execution="grid")
+    # Today's chain clamps the grid-measured target, then PV covers part of it.
+    assert bt.battery_drain_wh(8000.0, DEC15, soc_used=100.0, params=grid) == pytest.approx(
+        6000.0 - 3161.0
+    )
+
+
+def test_battery_drain_stops_at_export_floor_net_of_evening_load():
+    # From 100 % to the 50 % floor is 6900 Wh; 1350 Wh of evening load also
+    # comes off the battery before the stop, leaving 5550 Wh for export.
+    params = bt.BacktestParams(
+        battery_wh=13800.0, export_floor_frac=0.50, evening_load_wh=1350.0,
+    )
+    assert bt.battery_drain_wh(6000.0, DEC15, 100.0, params) == pytest.approx(5550.0)
+    # Below the floor at 6pm: no export at all.
+    assert bt.battery_drain_wh(6000.0, DEC15, soc_used=45.0, params=params) == 0.0
+
+
+def test_replay_grid_execution_reproduces_actual_trough():
+    # Replaying the night's own grid target under grid execution must land on
+    # the trough that actually happened: the add-back and the drain cancel.
+    params = bt.BacktestParams(battery_wh=13800.0, execution="grid", conversion_loss_frac=0.035)
+    base = bt.baseline_trough_soc(DEC15, soc_used=100.0, params=params)
+    drain = bt.battery_drain_wh(4995.0, DEC15, soc_used=100.0, params=params)
+    assert base - drain / 13800.0 * 100.0 == pytest.approx(DEC15["min_soc_overnight"])
+
+
+def test_battery_execution_of_same_target_drains_evening_pv_more():
+    # The same 4995 Wh target measured at the battery takes the 3161 Wh of
+    # evening PV (plus loss) more out of the battery than today's chain did.
+    base = bt.BacktestParams(battery_wh=13800.0, conversion_loss_frac=0.035)
+    trough = bt.baseline_trough_soc(DEC15, soc_used=100.0, params=base)
+    sim_battery = trough - bt.battery_drain_wh(4995.0, DEC15, 100.0, base) / 13800.0 * 100.0
+    assert DEC15["min_soc_overnight"] - sim_battery == pytest.approx(
+        (4995.0 - 1834.0 * 1.035) / 13800.0 * 100.0
+    )
+
+
+def test_backtest_params_from_config_execution_settings(test_cfg):
+    import dataclasses
+    cfg = dataclasses.replace(test_cfg, backtest=dataclasses.replace(
+        test_cfg.backtest, export_clamp_wh=6000.0, export_floor_frac=0.5,
+        execution="grid", conversion_loss_frac=0.035, evening_load_wh=1350.0,
+    ))
+    params = bt.BacktestParams.from_config(cfg, start=date(2026, 9, 1), end=date(2026, 12, 15))
+    assert params.export_clamp_wh == 6000.0
+    assert params.export_floor_frac == 0.5
+    assert params.execution == "grid"
+    assert params.conversion_loss_frac == 0.035
+    assert params.evening_load_wh == 1350.0
+
+
+def test_backtest_params_defaults_keep_old_execution():
+    p = bt.BacktestParams()
+    assert (p.export_clamp_wh, p.export_floor_frac, p.execution, p.conversion_loss_frac,
+            p.evening_load_wh) == (None, None, "battery", 0.0, 0.0)
