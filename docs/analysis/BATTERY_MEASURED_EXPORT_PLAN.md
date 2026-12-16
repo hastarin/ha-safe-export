@@ -339,6 +339,8 @@ Decision: keep the scheduled task (same id, same 15 Jan 9 am date) and rewrite i
 
 1. A live review of the battery-measured nights so far (or of the shadow sessions, if the switch has not happened yet): battery delivered vs target, grid export, stop reason, overnight trough, any import before 11:00.
 2. The fixed backtest (Q6 columns, clamp and 50 % floor, `execution=battery`) scoring A alone against A plus the capped-P90 **morning** credit, at equal floor-hit rate.
+   Run it at P50, P75 and P90 for both `execution=battery` and `execution=grid`, so the confidence level can be chosen alongside the measure.
+   P90 is the **more** cautious level (a bigger consumption buffer, so a smaller target), not a lower one.
 
 Why:
 
@@ -351,6 +353,15 @@ Trade-offs:
 - By 15 Jan there may be only 2–4 weeks of A nights, and the Q6 columns may not have landed; the issue should say to defer part 2 rather than run it on the old baseline.
 - The Solcast evening P10–P90 sensors lose their original purpose; keep recording them, as they can still forecast how much evening PV will go out on top of the target and how likely the §5 cap is to bind.
 - Changing the task is outside this plan-only session; it is step 2 of §9.
+
+Update (16 Dec), from a first run of the fixed backtest (#74, merged in #78) on the 1.8.0 dataset, 1 Sep–16 Dec 2026, with the recorded forecast inputs, the 6000 Wh clamp, the 50 % floor and 3.5 % loss **[measured, ad hoc]**:
+
+- With a fixed 1.35 kWh evening load before the 50 % stop, the battery measure at P50 had 8 floor hits against 2 for today's grid execution.
+- With each night's measured 18:00–21:00 load instead, it had 2, the same as grid execution, while draining about 30 % more from the battery (278 vs 213 kWh); heavy-load nights such as 13 Dec (4.59 kWh) stop earlier at the floor.
+- At P90 the battery measure had no floor hits but drained less than today's P50 (183 vs 213 kWh).
+- So the measured evening load changes the conclusion: the 50 % stop, not a more cautious confidence level, is what keeps the battery measure safe in this lens.
+  Keep P75 and P90 in the comparison, but do not assume a step down from P50 is needed.
+- The backtest needs the per-night load for this; that is the schema 1.9.0 column in #80, and the comparison should wait for it.
 
 ### Q8. Framing: a new DECISIONS entry, not reopening "no solar credit" (decided)
 
@@ -396,7 +407,7 @@ Repo steps are separate PRs in this repo.
 9. **Repo PR C, with the switch: docs** (§8 Q8).
    New locked DECISIONS entry with the shadow evidence, a "See also" under "no solar credit", a note on the 25 Oct confidence entry, `docs/analysis/LIVE_INTEGRATION.md` steps 4–6 and gotchas, CHANGELOG.
    No integration code change and no release.
-10. **15 Jan review** (the repurposed reminder): live nights so far; the backtest comparison only if PR B has landed.
+10. **15 Jan review** (the repurposed reminder): live nights so far; the backtest comparison, at P50, P75 and P90, only if PR B and the evening-load column (#80) have landed.
 11. **~4 weeks after the switch:** rerun the fixed backtest and add the live evidence to the DECISIONS entry.
 
 Steps 3–5 and 8 are the only HA changes; steps 6, 7 and 9 are the only repo changes; step 2 is the only scheduled-task change.
