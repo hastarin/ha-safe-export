@@ -11,6 +11,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- **Plan for measuring the Safe Export target at the battery instead of the grid meter (#72).** `docs/analysis/BATTERY_MEASURED_EXPORT_PLAN.md` records why evening solar was counted towards the grid-export target, the options, the decisions, the rule that the battery must never discharge while the inverter curtails PV, and the step order for the box and repo changes. Docs only; no behaviour change.
 - **Integration icon.** `custom_components/safe_export/brand/` holds `icon.png` (256 px) and `icon@2x.png` (512 px), rendered from `icon.svg`: a navy shield with an orange rim around a battery with three charge bars. Home Assistant 2026.3+ serves brand images from this folder for custom integrations, replacing the "icon not available" placeholder.
 - **The integration now has its own version, separate from `__version__`.** `manifest.json` goes to 1.7.1 for the icon, and GitHub releases are tagged with the integration version, so an integration-only change no longer forces a dataset schema bump. `__version__` stays 1.7.0 and keeps tracking the dataset schema. The `manifest.json`/`__version__` equality check added in 1.7.0 is removed from `tests/test_sync.py`.
 
