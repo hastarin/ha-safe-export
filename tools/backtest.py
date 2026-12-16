@@ -286,14 +286,15 @@ def baseline_trough_soc(row: dict, soc_used: float, params: BacktestParams) -> f
 def evening_battery_load_wh(row: dict, params: BacktestParams) -> float:
     """Evening (6–9pm) house load the battery carries, Wh.
 
-    Uses the night's measured `evening_load_wh` net of its evening PV,
-    max(0, load − evening PV), when the row has it; otherwise the fixed
-    `params.evening_load_wh` (a night with a missing hourly bucket).
+    Uses the night's measured `evening_load_wh` when the row has it, otherwise
+    the fixed `params.evening_load_wh` (a night with a missing hourly bucket).
+    The whole load counts, not load − evening PV: both drain paths already
+    credit the evening PV to the export (`battery_side_evening_export_wh` is
+    discharge − load; grid execution drains target − PV), so the battery's
+    discharge is the drain plus the whole load.
     """
     load_wh = row.get("evening_load_wh")
-    if load_wh is None:
-        return params.evening_load_wh
-    return max(0.0, load_wh - (row.get("evening_solar_wh") or 0.0))
+    return params.evening_load_wh if load_wh is None else float(load_wh)
 
 
 def battery_drain_wh(

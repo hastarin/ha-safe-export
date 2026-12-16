@@ -11,7 +11,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
-- **The backtest's export-floor stop uses each night's measured evening load (issue #80).** The battery's share of the 6–9pm load is `max(0, evening_load_wh − evening_solar_wh)`; the fixed `evening_load_wh` config value now applies only to nights with no measured load. Results change only when `export_floor_frac` is set. `tools/backtest.py` now needs a schema 1.9.0 dataset.
+- **The backtest's export-floor stop uses each night's measured evening load (issue #80).** The whole measured 6–9pm load counts (evening PV is already credited to the export by the drain), so it is not netted against `evening_solar_wh`; the fixed `evening_load_wh` config value now applies only to nights with no measured load. Results change only when `export_floor_frac` is set. `tools/backtest.py` now needs a schema 1.9.0 dataset.
 - **The backtest now decides on the recorded live forecast where it exists.** `tools/backtest.py` feeds the model `forecast_temp_mean`/`forecast_humidity_mean` (recorded since ~2026-06-01) instead of the BOM actuals, falling back to BOM on earlier nights; temperature and humidity always come from one source. Nights with the forecast but no BOM reading are no longer dropped. The HTML report's subtitle and the JSON's new `model_inputs` field give the nights on each source by month. Over the 12-month window to 2026-12-15 (198 forecast nights, 163 BOM) model scenarios export slightly less, because the forecast ran 0.51 °C colder than BOM on average: fixed P50 net $78.06 → $75.94, shortfall $17.13 → $16.03. See `docs/DECISIONS.md` "The backtest is a model-quality benchmark". No dataset or integration change.
 
 ### Added
