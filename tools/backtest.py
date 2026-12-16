@@ -182,7 +182,7 @@ def load_rows(db_path: str) -> dict[str, dict]:
                bom_temp_mean, bom_humidity_mean, forecast_temp_mean,
                forecast_humidity_mean, solcast_forecast_tomorrow_wh,
                consumption_wh, evening_grid_export_wh, evening_grid_import_wh,
-               evening_solar_wh, data_gap
+               evening_solar_wh, evening_load_wh, data_gap
         FROM daily_observations
         WHERE (data_gap = 0 OR data_gap IS NULL)
           AND soc_at_6pm IS NOT NULL
@@ -283,6 +283,19 @@ def baseline_trough_soc(row: dict, soc_used: float, params: BacktestParams) -> f
     return min(100.0, trough)
 
 
+def evening_battery_load_wh(row: dict, params: BacktestParams) -> float:
+    """Evening (6–9pm) house load the battery carries, Wh.
+
+    Uses the night's measured `evening_load_wh` net of its evening PV,
+    max(0, load − evening PV), when the row has it; otherwise the fixed
+    `params.evening_load_wh` (a night with a missing hourly bucket).
+    """
+    load_wh = row.get("evening_load_wh")
+    if load_wh is None:
+        return params.evening_load_wh
+    return max(0.0, load_wh - (row.get("evening_solar_wh") or 0.0))
+
+
 def battery_drain_wh(
     target_wh: float, row: dict, soc_used: float, params: BacktestParams
 ) -> float:
@@ -294,7 +307,7 @@ def battery_drain_wh(
     `grid` execution measures it at the grid meter, so the night's evening PV
     covers part of it: drain = (target − evening PV) × (1 + loss), at least 0.
     The export floor then stops the session when the SoC reaches it, after the
-    evening load the battery also carries (`evening_load_wh`).
+    evening load the battery also carries (`evening_battery_load_wh`).
     """
     target = target_wh
     if params.export_clamp_wh is not None:
@@ -306,7 +319,7 @@ def battery_drain_wh(
         drain = target
     if params.export_floor_frac is not None:
         above_floor_wh = (soc_used / 100.0 - params.export_floor_frac) * params.battery_wh
-        drain = min(drain, max(0.0, above_floor_wh - params.evening_load_wh))
+        drain = min(drain, max(0.0, above_floor_wh - evening_battery_load_wh(row, params)))
     return max(0.0, drain)
 
 
