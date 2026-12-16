@@ -42,6 +42,7 @@ FIXTURES: dict[str, dict] = {
         "evening_grid_export_wh": 1812,
         "evening_grid_import_wh": 4,
         "evening_solar_wh": 3213,
+        "evening_load_wh": 1830,
         "consumption_wh": 5800,
     },
     # Mar 20, 2026 — AEDT, cloudy, deep discharge, amber
@@ -79,6 +80,7 @@ FIXTURES: dict[str, dict] = {
         "evening_grid_export_wh": 0,
         "evening_grid_import_wh": 3,
         "evening_solar_wh": 348,
+        "evening_load_wh": 1225,
         "consumption_wh": 7271,
     },
     # Jul 17, 2025 — AEST, winter, depleted, ea
@@ -116,6 +118,7 @@ FIXTURES: dict[str, dict] = {
         "evening_grid_export_wh": 1,
         "evening_grid_import_wh": 3,
         "evening_solar_wh": 8,
+        "evening_load_wh": 2548,
         "consumption_wh": 13543,
     },
 }

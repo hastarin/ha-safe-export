@@ -193,6 +193,15 @@ def extract_row(
         (ids["pv"], w.ts_18_prior, w.ts_20_prior),
     ).fetchone()
     evening_solar_wh = round(row[0]) if row and row[0] is not None else None
+    # House load over the same 6–9pm window, from the sign-flipped load sensor
+    # (gotcha #2), so the backtest's export-floor stop can use each night's own load.
+    # All three hourly buckets are needed: a partial sum would understate the load,
+    # so a gap leaves it NULL (the row is still written).
+    row = ha.execute(
+        f"SELECT SUM(ABS(mean)), COUNT(mean) FROM statistics {_q}",
+        (ids["load"], w.ts_18_prior, w.ts_20_prior),
+    ).fetchone()
+    evening_load_wh = round(row[0]) if row and row[1] == 3 else None
 
     required = {
         "grid_import_wh": grid_import_wh,
@@ -322,6 +331,7 @@ def extract_row(
         "evening_grid_export_wh": evening_grid_export_wh,
         "evening_grid_import_wh": evening_grid_import_wh,
         "evening_solar_wh": evening_solar_wh,
+        "evening_load_wh": evening_load_wh,
         "extracted_at": now_utc,
         "extraction_version": __version__,
         "_large_imbalance": large_imbalance,  # None or int; used by extract_all, not written to DB
@@ -449,7 +459,7 @@ def _extract_all_inner(
                 forecast_temp_mean, forecast_humidity_mean,
                 solar_wh_before_11am, consumption_wh, consumption_wh_load,
                 grid_import_wh, grid_export_wh, battery_charged_wh, battery_discharged_wh,
-                evening_grid_export_wh, evening_grid_import_wh, evening_solar_wh,
+                evening_grid_export_wh, evening_grid_import_wh, evening_solar_wh, evening_load_wh,
                 extracted_at, extraction_version
             ) VALUES (
                 :date, :provider, :guests, :absence_period, :data_gap,
@@ -463,6 +473,7 @@ def _extract_all_inner(
                 :solar_wh_before_11am, :consumption_wh, :consumption_wh_load,
                 :grid_import_wh, :grid_export_wh, :battery_charged_wh, :battery_discharged_wh,
                 :evening_grid_export_wh, :evening_grid_import_wh, :evening_solar_wh,
+                :evening_load_wh,
                 :extracted_at, :extraction_version
             )
             """,

@@ -41,6 +41,7 @@ WH_COLS = {
     "evening_grid_export_wh",
     "evening_grid_import_wh",
     "evening_solar_wh",
+    "evening_load_wh",
     "solcast_forecast_tomorrow_wh",
 }
 EXACT_COLS = {"provider", "absence_period", "guests"}
