@@ -172,6 +172,8 @@ CREATE TABLE daily_observations (
     battery_charged_wh INTEGER,             -- Wh
     battery_discharged_wh INTEGER,          -- Wh
     evening_grid_export_wh INTEGER,         -- Wh, grid export over 6–9pm peak; proxy for battery-to-grid export
+    evening_grid_import_wh INTEGER,         -- Wh, grid import over 6–9pm peak
+    evening_solar_wh INTEGER,               -- Wh, PV over 6–9pm peak
 
     extracted_at TEXT NOT NULL,             -- ISO8601 UTC
     extraction_version TEXT NOT NULL        -- e.g. '1.1.0'
@@ -222,8 +224,12 @@ CREATE TABLE extraction_meta (
 | `battery_charged_wh`           | `charged.sum @ 10:00 row date − charged.sum @ 17:00 prior`                                                                                             |
 | `battery_discharged_wh`        | `discharged.sum @ 10:00 row date − discharged.sum @ 17:00 prior`                                                                                       |
 | `evening_grid_export_wh`       | `produced.sum @ 20:00 prior − produced.sum @ 17:00 prior` (export over 6–9pm peak; proxy for battery-to-grid export)                                   |
+| `evening_grid_import_wh`       | `consumed.sum @ 20:00 prior − consumed.sum @ 17:00 prior` (import over 6–9pm peak)                                                                     |
+| `evening_solar_wh`             | `SUM(MAX(pv.mean, 0))` over the 18:00, 19:00 and 20:00 prior buckets (PV over 6–9pm peak).                                                             |
 | `consumption_wh`               | `solar_wh_before_11am + grid_import_wh + battery_discharged_wh − grid_export_wh − battery_charged_wh`                                                  |
 | `guests`                       | `1 if MAX(guests_sensor.mean over window) > 0.5 else 0`. **NULL** if the guests sensor has no data for the window. Sensor configured in `config.yaml`. |
+
+The three `evening_*` columns cover the same 6–9pm window, so the backtest can split the evening grid export into its battery and solar shares: battery-side evening export ≈ `evening_grid_export_wh − evening_grid_import_wh − evening_solar_wh`, ignoring conversion losses (issue #73).
 
 All energy values are stored as **integer Wh**. Round to nearest whole Wh.
 SoC and temperature values are stored as **REAL** with 1 decimal place of precision.
@@ -324,6 +330,8 @@ These three rows are encoded as test fixtures in `tests/fixtures.py`. The extrac
 | `battery_charged_wh`           | 3600                                         |
 | `battery_discharged_wh`        | 3399                                         |
 | `evening_grid_export_wh`       | 1812                                         |
+| `evening_grid_import_wh`       | 4                                            |
+| `evening_solar_wh`             | 3213                                         |
 | `consumption_wh` (balance)     | 5800                                         |
 
 ### Mar 20, 2026 (AEDT) — cloudy, deep discharge
@@ -356,6 +364,8 @@ These three rows are encoded as test fixtures in `tests/fixtures.py`. The extrac
 | `battery_charged_wh`           | 1360     |
 | `battery_discharged_wh`        | 5090     |
 | `evening_grid_export_wh`       | 0        |
+| `evening_grid_import_wh`       | 3        |
+| `evening_solar_wh`             | 348      |
 | `consumption_wh` (balance)     | 7271     |
 
 ### Jul 17, 2025 (AEST) — winter, depleted, ea period
@@ -388,6 +398,8 @@ These three rows are encoded as test fixtures in `tests/fixtures.py`. The extrac
 | `battery_charged_wh`           | 0                               |
 | `battery_discharged_wh`        | 5806                            |
 | `evening_grid_export_wh`       | 1                               |
+| `evening_grid_import_wh`       | 3                               |
+| `evening_solar_wh`             | 8                               |
 | `consumption_wh` (balance)     | 13543                           |
 
 These three samples cover both DST regimes (AEST and AEDT), both providers active during validation, full and depleted battery states, and sunny and cloudy days.

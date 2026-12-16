@@ -354,6 +354,7 @@ def full_day(tmp_path):
 
     # Cumulative meters: only the exact endpoints _cum_delta reads are needed.
     insert_stat(conn, ids["grid_import"], w.ts_17_prior, sum=1000.0)
+    insert_stat(conn, ids["grid_import"], w.ts_20_prior, sum=1040.0)  # +40 over 3h
     insert_stat(conn, ids["grid_import"], w.ts_10_today, sum=1170.0)  # +170 over 17h
     insert_stat(conn, ids["grid_export"], w.ts_17_prior, sum=500.0)
     insert_stat(conn, ids["grid_export"], w.ts_20_prior, sum=515.0)   # +15 over 3h
@@ -442,6 +443,8 @@ def full_day(tmp_path):
         "battery_charged_wh": 136,
         "battery_discharged_wh": 204,
         "evening_grid_export_wh": 15,
+        "evening_solar_wh": 0,
+        "evening_grid_import_wh": 40,
         "consumption_wh": 5000 + 170 + 204 - 85 - 136,
     }
 
@@ -458,6 +461,46 @@ def test_extract_row_complete_day(full_day):
     assert row["date"] == morning_date.isoformat()
     assert row["extraction_version"]
     assert row["_large_imbalance"] is None  # imbalance (50 Wh) is well under the threshold
+
+
+def test_extract_row_evening_solar_sums_only_the_6_to_9pm_buckets(full_day):
+    conn, ids, cfg, morning_date, _expected = full_day
+    w = windows_for_date(morning_date, TZ)
+    # Buckets 18:00, 19:00, 20:00 cover 18:00-21:00; negative means (inverter
+    # night draw) count as zero, as for solar_wh_before_11am. The 17:00 and
+    # 21:00 buckets sit outside the window and must not be counted.
+    override_stat(conn, ids["pv"], w.ts_17_prior, mean=2000.0)
+    override_stat(conn, ids["pv"], w.ts_18_prior, mean=400.0)
+    override_stat(conn, ids["pv"], w.ts_18_prior + HOUR, mean=150.0)
+    override_stat(conn, ids["pv"], w.ts_20_prior, mean=-5.0)
+    override_stat(conn, ids["pv"], w.ts_20_prior + HOUR, mean=900.0)
+    conn.commit()
+
+    row = extract_row(conn, ids, morning_date, cfg)
+
+    assert row is not None
+    assert row["evening_solar_wh"] == 550
+
+
+def test_extract_row_evening_columns_null_when_data_missing(full_day):
+    conn, ids, cfg, morning_date, _expected = full_day
+    w = windows_for_date(morning_date, TZ)
+    conn.execute(
+        "DELETE FROM statistics WHERE metadata_id = ? AND start_ts = ?",
+        (ids["grid_import"], w.ts_20_prior),
+    )
+    conn.execute(
+        "DELETE FROM statistics WHERE metadata_id = ? AND start_ts BETWEEN ? AND ?",
+        (ids["pv"], w.ts_18_prior, w.ts_20_prior),
+    )
+    conn.commit()
+
+    row = extract_row(conn, ids, morning_date, cfg)
+
+    # Optional columns: a gap leaves them NULL but does not skip the row.
+    assert row is not None
+    assert row["evening_grid_import_wh"] is None
+    assert row["evening_solar_wh"] is None
 
 
 def test_extract_row_missing_required_endpoint_skips(full_day):
@@ -488,9 +531,11 @@ def _seed_minimal_day(conn: sqlite3.Connection, ids: dict, morning_date: date) -
     insert_stat(conn, ids["battery_soc"], w.ts_17_prior, mean=80.0)
     insert_stat(conn, ids["battery_soc"], w.ts_10_today, mean=60.0)
     insert_stat(conn, ids["pv"], w.ts_18_prior, mean=0.0)
+    insert_stat(conn, ids["pv"], w.ts_18_prior + HOUR, mean=250.0)
     for ts in range(w.ts_18_prior, w.ts_10_today + 1, HOUR):
         insert_stat(conn, ids["load"], ts, mean=-300.0)
     insert_stat(conn, ids["grid_import"], w.ts_17_prior, sum=0.0)
+    insert_stat(conn, ids["grid_import"], w.ts_20_prior, sum=30.0)
     insert_stat(conn, ids["grid_import"], w.ts_10_today, sum=100.0)
     insert_stat(conn, ids["grid_export"], w.ts_17_prior, sum=0.0)
     insert_stat(conn, ids["grid_export"], w.ts_20_prior, sum=0.0)
@@ -555,6 +600,27 @@ def test_extract_all_resumes_from_max_date_plus_one(tmp_path):
         }
     assert set(rows) == {day1.isoformat(), day2.isoformat()}
     assert rows[day1.isoformat()] == -999999  # untouched, not re-extracted
+
+
+def test_extract_all_writes_evening_solar_and_import_columns(tmp_path):
+    day = datetime.now(TZ).date() - timedelta(days=1)
+    ha_path = tmp_path / "ha.db"
+    conn = make_ha_db(ha_path)
+    ids = {key: register(conn, statistic_id) for key, statistic_id in REQUIRED_SENSOR_IDS.items()}
+    _seed_minimal_day(conn, ids, day)
+    conn.commit()
+    conn.close()
+
+    dataset_db = tmp_path / "dataset.db"
+    extract_all(ha_db=ha_path, dataset_db=dataset_db, cfg=make_cfg(), from_date=day)
+
+    with sqlite3.connect(dataset_db) as ds:
+        row = ds.execute(
+            "SELECT evening_solar_wh, evening_grid_import_wh"
+            " FROM daily_observations WHERE date = ?",
+            (day.isoformat(),),
+        ).fetchone()
+    assert row == (250, 30)
 
 
 def test_extract_all_rebuild_drops_and_reextracts(tmp_path):
