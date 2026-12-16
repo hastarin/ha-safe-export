@@ -445,6 +445,7 @@ def full_day(tmp_path):
         "evening_grid_export_wh": 15,
         "evening_solar_wh": 0,
         "evening_grid_import_wh": 40,
+        "evening_load_wh": 900,  # 3 × 300 W over the 18:00, 19:00 and 20:00 buckets
         "consumption_wh": 5000 + 170 + 204 - 85 - 136,
     }
 
@@ -501,6 +502,40 @@ def test_extract_row_evening_columns_null_when_data_missing(full_day):
     assert row is not None
     assert row["evening_grid_import_wh"] is None
     assert row["evening_solar_wh"] is None
+
+
+def test_extract_row_evening_load_sums_only_the_6_to_9pm_buckets(full_day):
+    conn, ids, cfg, morning_date, _expected = full_day
+    w = windows_for_date(morning_date, TZ)
+    # The load sensor is sign-flipped (consumption negative): ABS(mean) per bucket.
+    # The 21:00 bucket sits outside the window and must not be counted.
+    override_stat(conn, ids["load"], w.ts_18_prior, mean=-1200.0)
+    override_stat(conn, ids["load"], w.ts_18_prior + HOUR, mean=-800.0)
+    override_stat(conn, ids["load"], w.ts_20_prior, mean=-500.0)
+    override_stat(conn, ids["load"], w.ts_20_prior + HOUR, mean=-9000.0)
+    conn.commit()
+
+    row = extract_row(conn, ids, morning_date, cfg)
+
+    assert row is not None
+    assert row["evening_load_wh"] == 2500
+
+
+def test_extract_row_evening_load_null_when_a_bucket_is_missing(full_day):
+    conn, ids, cfg, morning_date, _expected = full_day
+    w = windows_for_date(morning_date, TZ)
+    conn.execute(
+        "DELETE FROM statistics WHERE metadata_id = ? AND start_ts = ?",
+        (ids["load"], w.ts_18_prior + HOUR),
+    )
+    conn.commit()
+
+    row = extract_row(conn, ids, morning_date, cfg)
+
+    # A partial sum would understate the load; NULL lets the backtest fall back
+    # to its fixed evening_load_wh instead. The row is still written.
+    assert row is not None
+    assert row["evening_load_wh"] is None
 
 
 def test_extract_row_missing_required_endpoint_skips(full_day):
@@ -616,11 +651,11 @@ def test_extract_all_writes_evening_solar_and_import_columns(tmp_path):
 
     with sqlite3.connect(dataset_db) as ds:
         row = ds.execute(
-            "SELECT evening_solar_wh, evening_grid_import_wh"
+            "SELECT evening_solar_wh, evening_grid_import_wh, evening_load_wh"
             " FROM daily_observations WHERE date = ?",
             (day.isoformat(),),
         ).fetchone()
-    assert row == (250, 30)
+    assert row == (250, 30, 900)
 
 
 def test_extract_all_rebuild_drops_and_reextracts(tmp_path):

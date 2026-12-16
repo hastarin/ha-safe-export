@@ -12,7 +12,7 @@ The example template is `config/config.example.yaml`.
 **Phase 3: Home Assistant integration — live.**
 Phase 1 (data extraction) and Phase 2 (modelling, `src/model.py` four-zone predictor + `predict()`, economic backtest in `tools/backtest.py`) are both complete.
 The `safe_export` custom integration (`custom_components/safe_export/`) has made the live 6pm export decision since the 2026-12-11 cutover; the Node-RED flow it replaced was removed in issue #56.
-The dataset is at **schema v1.8.0** — Phase 3 work added the live forecast inputs (`forecast_temp_mean`/`forecast_humidity_mean`, v1.5.0 → v1.6.0) so the dataset can eventually be scored on the same forecast the live predictor decides on; v1.7.0 dropped the misleading `curtailment_likely` flag; v1.8.0 added `evening_grid_import_wh`/`evening_solar_wh` so the backtest can split the 6–9pm grid export into battery and solar shares.
+The dataset is at **schema v1.9.0** — Phase 3 work added the live forecast inputs (`forecast_temp_mean`/`forecast_humidity_mean`, v1.5.0 → v1.6.0) so the dataset can eventually be scored on the same forecast the live predictor decides on; v1.7.0 dropped the misleading `curtailment_likely` flag; v1.8.0 added `evening_grid_import_wh`/`evening_solar_wh` so the backtest can split the 6–9pm grid export into battery and solar shares; v1.9.0 added `evening_load_wh` so its export-floor stop can use each night's own evening load.
 
 The dataset DB is the contract between Phase 1 and Phase 2; the trained model + `predict()` function is the contract between Phase 2 and Phase 3.
 
