@@ -101,3 +101,38 @@ def test_wear_cost_none_when_only_one_key_set(tmp_path: Path):
 
     cfg = load_config(config_path)
     assert cfg.backtest.wear_cost_per_kwh is None
+
+
+# ---------------------------------------------------------------------------
+# BacktestConfig execution settings (issue #74) — all off by default
+# ---------------------------------------------------------------------------
+
+
+def test_backtest_execution_settings_off_by_default():
+    cfg = load_config(EXAMPLE_CONFIG)
+    assert cfg.backtest.export_clamp_wh is None
+    assert cfg.backtest.export_floor_frac is None
+    assert cfg.backtest.execution == "battery"
+    assert cfg.backtest.conversion_loss_frac == 0.0
+    assert cfg.backtest.evening_load_wh == 0.0
+
+
+def test_backtest_execution_settings_parsed(tmp_path: Path):
+    raw = yaml.safe_load(EXAMPLE_CONFIG.read_text(encoding="utf-8"))
+    raw["backtest"].update(
+        export_clamp_wh=6000, export_floor_frac=0.5, execution="grid",
+        conversion_loss_frac=0.035, evening_load_wh=1350,
+    )
+    cfg = load_config(_write_config(tmp_path, raw))
+    assert cfg.backtest.export_clamp_wh == 6000.0
+    assert cfg.backtest.export_floor_frac == 0.5
+    assert cfg.backtest.execution == "grid"
+    assert cfg.backtest.conversion_loss_frac == pytest.approx(0.035)
+    assert cfg.backtest.evening_load_wh == 1350.0
+
+
+def test_backtest_unknown_execution_raises(tmp_path: Path):
+    raw = yaml.safe_load(EXAMPLE_CONFIG.read_text(encoding="utf-8"))
+    raw["backtest"]["execution"] = "meter"
+    with pytest.raises(ValueError, match="execution"):
+        load_config(_write_config(tmp_path, raw))

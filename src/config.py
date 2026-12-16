@@ -52,6 +52,9 @@ class SensorConfig:
     forecast_humidity: str | None = None
 
 
+EXECUTION_MODES = ("battery", "grid")
+
+
 @dataclass
 class BacktestConfig:
     export_rate_per_kwh: float = 0.15
@@ -61,6 +64,17 @@ class BacktestConfig:
     # Battery-Box Premium warrants by cumulative kWh throughput, not cycles.
     battery_replacement_cost_aud: float | None = None
     battery_throughput_warranty_kwh: float | None = None
+    # How a simulated export target drains the battery (issue #74). All off by
+    # default, which reproduces the original backtest: the whole target comes off
+    # the battery, with no clamp, no export floor and no conversion loss.
+    # execution: "battery" (target measured at the battery, drain = target) or
+    # "grid" (target measured at the grid meter, so evening PV covers part of it).
+    export_clamp_wh: float | None = None
+    export_floor_frac: float | None = None
+    execution: str = "battery"
+    conversion_loss_frac: float = 0.0
+    # Evening load the battery also carries before the export floor stops the session.
+    evening_load_wh: float = 0.0
 
     @property
     def wear_cost_per_kwh(self) -> float | None:
@@ -213,7 +227,20 @@ def load_config(path: Path) -> Config:
     backtest_raw = raw.get("backtest") or {}
     replacement_cost = backtest_raw.get("battery_replacement_cost_aud")
     throughput_warranty = backtest_raw.get("battery_throughput_warranty_kwh")
+    clamp = backtest_raw.get("export_clamp_wh")
+    floor = backtest_raw.get("export_floor_frac")
+    execution = str(backtest_raw.get("execution", "battery"))
+    if execution not in EXECUTION_MODES:
+        raise ValueError(
+            f"{path}: backtest.execution must be one of {', '.join(EXECUTION_MODES)}, "
+            f"got {execution!r}"
+        )
     backtest = BacktestConfig(
+        export_clamp_wh=float(clamp) if clamp is not None else None,
+        export_floor_frac=float(floor) if floor is not None else None,
+        execution=execution,
+        conversion_loss_frac=float(backtest_raw.get("conversion_loss_frac", 0.0)),
+        evening_load_wh=float(backtest_raw.get("evening_load_wh", 0.0)),
         export_rate_per_kwh=float(backtest_raw.get("export_rate_per_kwh", 0.15)),
         buyback_rate_per_kwh=float(backtest_raw.get("buyback_rate_per_kwh", 0.28)),
         battery_replacement_cost_aud=(
