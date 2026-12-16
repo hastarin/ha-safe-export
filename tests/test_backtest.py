@@ -467,3 +467,111 @@ def test_backtest_params_defaults_keep_old_execution():
     p = bt.BacktestParams()
     assert (p.export_clamp_wh, p.export_floor_frac, p.execution, p.conversion_loss_frac,
             p.evening_load_wh) == (None, None, "battery", 0.0, 0.0)
+
+
+# ---------------------------------------------------------------------------
+# Model inputs: the recorded live forecast where it exists, else BOM actuals
+# ---------------------------------------------------------------------------
+
+
+def test_model_inputs_prefers_recorded_forecast():
+    row = {"bom_temp_mean": 14.0, "bom_humidity_mean": 70.0,
+           "forecast_temp_mean": 18.5, "forecast_humidity_mean": 60.0}
+    assert bt.model_inputs(row) == (18.5, 60.0, "forecast")
+
+
+def test_model_inputs_falls_back_to_bom_when_forecast_incomplete():
+    # Temp and humidity come from one source together, never mixed.
+    row = {"bom_temp_mean": 14.0, "bom_humidity_mean": 70.0,
+           "forecast_temp_mean": 18.5, "forecast_humidity_mean": None}
+    assert bt.model_inputs(row) == (14.0, 70.0, "bom")
+    bom_only = {"bom_temp_mean": 14.0, "bom_humidity_mean": 70.0}
+    assert bt.model_inputs(bom_only) == (14.0, 70.0, "bom")
+
+
+def _night(**kw) -> dict:
+    row = {
+        "soc_at_6pm": 100.0, "max_soc_prev_daylight": 100.0, "min_soc_overnight": 60.0,
+        "bom_temp_mean": 12.0, "bom_humidity_mean": 70.0,
+        "forecast_temp_mean": 24.0, "forecast_humidity_mean": 55.0,
+        "solcast_forecast_tomorrow_wh": 30000.0, "consumption_wh": 9000.0,
+        "evening_grid_export_wh": 0.0, "evening_grid_import_wh": 0.0, "evening_solar_wh": 0.0,
+    }
+    row.update(kw)
+    return row
+
+
+def test_run_model_scenario_decides_on_forecast_inputs(test_cfg):
+    from src.model import PredictInputs, predict
+    d = date(2026, 12, 1)
+    rows = {d.isoformat(): _night()}
+    params = bt.BacktestParams(battery_wh=test_cfg.battery_capacity_wh, start=d, end=d)
+    monthly = bt.run_model_scenario(rows, test_cfg, params, seasonal=False)
+
+    def target(temp, hum):
+        inp = PredictInputs(soc_at_6pm=100.0, bom_temp_mean=temp, bom_humidity_mean=hum,
+                            solcast_forecast_tomorrow_wh=30000.0, confidence=0.90)
+        return predict(inp, test_cfg).safe_export_wh
+    # The fixture's two sources sit in different zones, so they give different targets.
+    assert target(24.0, 55.0) != pytest.approx(target(12.0, 70.0))
+    expected = target(24.0, 55.0) / 1000 * params.export_rate
+    assert monthly["2026-12"]["revenue"] == pytest.approx(expected)
+
+
+def test_input_source_counts_by_month_follow_absence_proxy():
+    rows = {
+        "2026-05-31": _night(forecast_temp_mean=None, forecast_humidity_mean=None),
+        "2026-06-01": _night(),
+        "2026-06-02": _night(),
+        "2025-06-03": _night(forecast_temp_mean=None, forecast_humidity_mean=None),
+    }
+    from src.config import AbsencePeriod
+    params = bt.BacktestParams(
+        start=date(2026, 5, 31), end=date(2026, 6, 4),
+        absence_periods=[AbsencePeriod(start=date(2026, 6, 3), end=date(2026, 6, 3))],
+    )
+    # 06-03 is proxied to 2025-06-03 (BOM only); 06-04 has no row and is skipped.
+    assert bt.input_source_counts(rows, params) == {
+        "2026-05": {"forecast": 0, "bom": 1},
+        "2026-06": {"forecast": 2, "bom": 1},
+    }
+
+
+def test_load_rows_keeps_forecast_only_nights(tmp_path):
+    import sqlite3
+    db = tmp_path / "ds.db"
+    conn = sqlite3.connect(db)
+    cols = ("date", "soc_at_6pm", "min_soc_overnight", "max_soc_prev_daylight", "bom_temp_mean",
+            "bom_humidity_mean", "forecast_temp_mean", "forecast_humidity_mean",
+            "solcast_forecast_tomorrow_wh", "consumption_wh", "evening_grid_export_wh",
+            "evening_grid_import_wh", "evening_solar_wh", "data_gap")
+    conn.execute(f"CREATE TABLE daily_observations ({', '.join(cols)})")
+    vals = [
+        ("2026-06-01", 90, 40, 100, None, None, 15.0, 70.0, 20000, 9000, 0, 0, 0, 0),
+        ("2026-06-02", 90, 40, 100, None, None, None, None, 20000, 9000, 0, 0, 0, 0),
+    ]
+    conn.executemany(f"INSERT INTO daily_observations VALUES ({', '.join('?' * len(cols))})", vals)
+    conn.commit()
+    conn.close()
+    rows = bt.load_rows(str(db))
+    assert list(rows) == ["2026-06-01"]
+    assert rows["2026-06-01"]["forecast_temp_mean"] == 15.0
+
+
+def test_input_source_summary_names_counts_and_month_ranges():
+    counts = {
+        "2026-04": {"forecast": 0, "bom": 30},
+        "2026-05": {"forecast": 0, "bom": 31},
+        "2026-06": {"forecast": 29, "bom": 1},
+        "2026-07": {"forecast": 31, "bom": 0},
+    }
+    assert bt.input_source_summary(counts) == (
+        "Model inputs: recorded forecast on 60 nights (2026-06 to 2026-07); "
+        "BOM actuals on 62 nights (2026-04 to 2026-06)"
+    )
+
+
+def test_build_json_reports_input_sources():
+    counts = {"2026-06": {"forecast": 29, "bom": 1}}
+    out = bt.build_json({}, [], input_counts=counts)
+    assert out["model_inputs"] == {"by_month": counts, "forecast": 29, "bom": 1}

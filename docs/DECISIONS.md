@@ -507,7 +507,7 @@ Rates used: $0.15/kWh export, $0.28/kWh grid buyback. Absence period (Sep 28–N
 ### The backtest is a model-quality benchmark, not a live-performance predictor (temp-source mismatch)
 
 **Decision:** Treat `tools/backtest.py` economics as a measure of how the model performs against **BOM-measured reality**, not as a prediction of what the **live** Node-RED deployment will earn. The two run the model on different temperature sources for the same window.
-**Status:** Open — the bias between the two sources is currently **unmeasurable** (see below).
+**Status:** Partly resolved (2026-12-16) — the backtest now decides on the recorded forecast where it exists (update below); nights before ~2026-06-01 still use BOM actuals.
 **Date:** 2026-05-31
 
 **Rationale:** The model's most important input is overnight mean temperature (it selects the zone and drives the heating-zone consumption regression). The backtest feeds the model the dataset's `bom_temp_mean` (BOM weather-station **actuals**). The live flow feeds it `sensor.overnight_forecast_temp_mean` — a template sensor that averages the **Truganina hourly _forecast_** over the same 6pm–11am window. Same window definition, **different source** (forecast vs actual, and a different provider than BOM). A systematic bias between them propagates directly into export decisions: if the forecast runs colder than BOM actuals, the live flow predicts higher consumption and exports **less** than the backtest implies (more conservative); warmer, and it exports **more** (less safe).
@@ -517,6 +517,13 @@ This generalises the existing Solcast reasoning ("Solcast forecast is what the m
 **Why unmeasurable today:** `sensor.overnight_forecast_temp_mean` was silently excluded from long-term `statistics` by a `recorder:` exclude glob until 2026-05-31 (see CLAUDE.md "Live-flow inputs"). There is therefore **no overlapping history** between the live forecast sensor and the dataset BOM temp. The bias cannot be quantified until enough post-fix nights accumulate.
 
 **Next step:** once the live forecast temp/humidity sensors have accumulated a few weeks of statistics, compare `overnight_forecast_temp_mean` against the dataset's `bom_temp_mean` on the same nights to quantify the bias, and decide whether the dataset/backtest should be reconciled to the forecast source (or the live flow fed BOM). Pairs naturally with the retrain review. Until then, do not cite backtest dollar figures as expected live earnings.
+
+**Update (2026-12-16):** the dataset has recorded the live inputs as `forecast_temp_mean`/`forecast_humidity_mean` (schema 1.6.0) on every night since 2026-06-01, so the backtest now feeds the model those where both are recorded, and falls back to `bom_temp_mean`/`bom_humidity_mean` before then.
+Temperature and humidity always come from one source together.
+The report states how many nights used each source, by month, in the HTML subtitle and under `model_inputs` in the JSON.
+On the 198 overlapping nights to 2026-12-15 the forecast ran 0.51 °C colder than BOM on average (SD 1.0 °C, range −2.7 to +2.1 °C, 14 nights off by 2 °C or more); humidity showed no mean bias (SD 6.5 points).
+That colder bias makes the forecast-driven model slightly more conservative: over the 12-month window to 2026-12-15 every model scenario exports a little less (fixed P50 revenue $95.18 → $91.97, shortfall $17.13 → $16.03), and the baseline scenarios, which do not call the model, are unchanged.
+Backtest figures for nights since June now describe what the live model did or would do; earlier nights remain a model-quality benchmark on BOM actuals, so the caution above still applies to them.
 
 ---
 

@@ -3,6 +3,10 @@ Backtest the four-zone model against the last year of observations.
 
 All scenarios use full-charge SoC (GloBird overnight charging assumed).
 
+The model decides on the recorded live forecast (temperature and humidity)
+where the dataset has it (~2026-06-01 on), else on BOM actuals; the report
+says how many nights used each.
+
 Model scenarios:
   A) Full-charge SoC, fixed P90
   B) Full-charge SoC, seasonal Px (P95 winter / P90 shoulder / P75 summer)
@@ -175,19 +179,66 @@ def load_rows(db_path: str) -> dict[str, dict]:
     conn.row_factory = sqlite3.Row
     rows = conn.execute("""
         SELECT date, soc_at_6pm, min_soc_overnight, max_soc_prev_daylight,
-               bom_temp_mean, bom_humidity_mean, solcast_forecast_tomorrow_wh,
+               bom_temp_mean, bom_humidity_mean, forecast_temp_mean,
+               forecast_humidity_mean, solcast_forecast_tomorrow_wh,
                consumption_wh, evening_grid_export_wh, evening_grid_import_wh,
                evening_solar_wh, data_gap
         FROM daily_observations
         WHERE (data_gap = 0 OR data_gap IS NULL)
           AND soc_at_6pm IS NOT NULL
           AND min_soc_overnight IS NOT NULL
-          AND bom_temp_mean IS NOT NULL
+          AND (bom_temp_mean IS NOT NULL
+               OR (forecast_temp_mean IS NOT NULL AND forecast_humidity_mean IS NOT NULL))
           AND consumption_wh IS NOT NULL
         ORDER BY date
     """).fetchall()
     conn.close()
     return {r["date"]: dict(r) for r in rows}
+
+
+def model_inputs(row: dict) -> tuple[float, float, str]:
+    """Overnight temperature and humidity to feed the model for this night, and their source.
+
+    The live integration decides on the overnight *forecast*, which the dataset
+    records from ~2026-06-01 (`forecast_temp_mean`/`forecast_humidity_mean`).
+    Where both are recorded, use them, so the backtest scores what the model
+    actually did (or would do); before that, fall back to the BOM actuals. Temp
+    and humidity always come from the same source together.
+    """
+    temp = row.get("forecast_temp_mean")
+    hum = row.get("forecast_humidity_mean")
+    if temp is not None and hum is not None:
+        return temp, hum, "forecast"
+    return row["bom_temp_mean"], row["bom_humidity_mean"], "bom"
+
+
+def input_source_counts(rows: dict, params: BacktestParams) -> dict[str, dict[str, int]]:
+    """Nights per month that decide on the recorded forecast vs BOM actuals.
+
+    Follows the same row lookup as the scenarios: an absence night is proxied to
+    the prior-year row, so it counts under that row's source.
+    """
+    counts: dict[str, dict[str, int]] = {}
+    d = params.start
+    while d <= params.end:
+        lookup = (d - timedelta(days=365)).isoformat() if params.is_absence(d) else d.isoformat()
+        row = rows.get(lookup)
+        if row is not None:
+            month = counts.setdefault(d.isoformat()[:7], {"forecast": 0, "bom": 0})
+            month[model_inputs(row)[2]] += 1
+        d += timedelta(days=1)
+    return counts
+
+
+def input_source_summary(counts: dict[str, dict[str, int]]) -> str:
+    """One line for the report: nights on each model-input source, and their months."""
+    parts = []
+    for src, label in (("forecast", "recorded forecast"), ("bom", "BOM actuals")):
+        months = sorted(ym for ym, c in counts.items() if c[src])
+        if months:
+            n = sum(c[src] for c in counts.values())
+            parts.append(f"{label} on {n} nights ({months[0]} to {months[-1]})")
+    return "Model inputs: " + ("; ".join(parts) if parts else "no nights")
 
 
 def adjusted_soc(row: dict) -> float:
@@ -348,10 +399,11 @@ def run_model_scenario(
         else:
             confidence = 0.90
 
+        temp, hum, _ = model_inputs(row)
         inp    = PredictInputs(
             soc_at_6pm=soc,
-            bom_temp_mean=row["bom_temp_mean"],
-            bom_humidity_mean=row["bom_humidity_mean"],
+            bom_temp_mean=temp,
+            bom_humidity_mean=hum,
             solcast_forecast_tomorrow_wh=row["solcast_forecast_tomorrow_wh"],
             confidence=confidence,
         )
@@ -448,10 +500,11 @@ def run_blended_scenario(
             d += timedelta(days=1)
             continue
 
+        temp, hum, _ = model_inputs(row)
         inp = PredictInputs(
             soc_at_6pm=adjusted_soc(row),
-            bom_temp_mean=row["bom_temp_mean"],
-            bom_humidity_mean=row["bom_humidity_mean"],
+            bom_temp_mean=temp,
+            bom_humidity_mean=hum,
             solcast_forecast_tomorrow_wh=row["solcast_forecast_tomorrow_wh"],
             confidence=confidence,
         )
@@ -701,10 +754,11 @@ def consumption_accuracy_series(rows: dict, cfg: Config, params: BacktestParams)
         ds = d.isoformat()
         row = rows.get(ds)
         if row is not None and not params.is_absence(d):
+            temp, hum, _ = model_inputs(row)
             inp = PredictInputs(
                 soc_at_6pm=row["soc_at_6pm"],
-                bom_temp_mean=row["bom_temp_mean"],
-                bom_humidity_mean=row["bom_humidity_mean"],
+                bom_temp_mean=temp,
+                bom_humidity_mean=hum,
                 solcast_forecast_tomorrow_wh=row["solcast_forecast_tomorrow_wh"],
                 confidence=0.50,
             )
@@ -775,6 +829,7 @@ def _residual_svg(series: list[dict], roll: int = 14) -> str:
 def build_html(
     results: dict, recent_14: dict, recent_30: dict, accuracy: list[dict],
     params: BacktestParams, seasonal_medians: dict[str, float], scenarios: list[Scenario],
+    input_counts: dict[str, dict[str, int]] | None = None,
 ) -> str:
     months = sorted(next(iter(results.values())).keys())
     cell_class = _cell_class
@@ -798,6 +853,10 @@ def build_html(
         tail = accuracy[-k:]
         return sum(p["resid"] for p in tail) / len(tail) if tail else 0.0
     acc_svg = _residual_svg(accuracy)
+    inputs_line = (
+        f'<p class="subtitle">{input_source_summary(input_counts)}</p>'
+        if input_counts is not None else ""
+    )
     acc_14, acc_30, acc_90 = _mean_resid(14), _mean_resid(30), _mean_resid(90)
     accuracy_section = f"""
 <div class="summary-section">
@@ -965,6 +1024,7 @@ def build_html(
 <body>
 <h1>Safe Export Backtest</h1>
 <p class="subtitle">{params.start} to {params.end} &nbsp;|&nbsp; {months_span} months &nbsp;|&nbsp; Absence period: {proxied_days} days proxied (prior-year) &nbsp;|&nbsp; All scenarios: full-charge SoC</p>
+{inputs_line}
 <p class="rates">Export rate: <strong>${params.export_rate:.2f}/kWh</strong> &nbsp;&nbsp; Grid buyback: <strong>${params.buyback_rate:.2f}/kWh</strong>{
     f' &nbsp;&nbsp; Battery wear: <strong>${params.wear_cost_per_kwh:.3f}/kWh</strong> throughput'
     if show_wear else ''
@@ -1022,9 +1082,18 @@ def build_html(
 </html>"""
 
 
-def build_json(results: dict, scenarios: list[Scenario]) -> dict:
+def build_json(
+    results: dict, scenarios: list[Scenario],
+    input_counts: dict[str, dict[str, int]] | None = None,
+) -> dict:
     """Build a summary dict suitable for JSON output."""
-    output = {}
+    output: dict = {}
+    if input_counts is not None:
+        output["model_inputs"] = {
+            "by_month": input_counts,
+            "forecast": sum(c["forecast"] for c in input_counts.values()),
+            "bom": sum(c["bom"] for c in input_counts.values()),
+        }
     for s in scenarios:
         key, label = s.key, s.label
         m_data          = results[key]
@@ -1115,13 +1184,18 @@ def main() -> None:
     recent_30 = {s.key: s.run(rows, params, start=start_30) for s in registry}
 
     accuracy = consumption_accuracy_series(rows, cfg, params)
-    html = build_html(results, recent_14, recent_30, accuracy, params, seasonal_medians, registry)
+    input_counts = input_source_counts(rows, params)
+    print(input_source_summary(input_counts))
+    html = build_html(
+        results, recent_14, recent_30, accuracy, params, seasonal_medians, registry,
+        input_counts=input_counts,
+    )
     html_path = Path("tools/backtest_report.html")
     html_path.write_text(html, encoding="utf-8")
     print(f"Report written to {html_path}")
 
     json_path = Path("tools/backtest_report.json")
-    json_path.write_text(json.dumps(build_json(results, registry), indent=2), encoding="utf-8")
+    json_path.write_text(json.dumps(build_json(results, registry, input_counts), indent=2), encoding="utf-8")
     print(f"JSON written to  {json_path}")
 
 
