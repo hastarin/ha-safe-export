@@ -39,6 +39,8 @@ WH_COLS = {
     "battery_charged_wh",
     "battery_discharged_wh",
     "evening_grid_export_wh",
+    "evening_grid_import_wh",
+    "evening_solar_wh",
     "solcast_forecast_tomorrow_wh",
 }
 EXACT_COLS = {"provider", "absence_period", "guests"}
