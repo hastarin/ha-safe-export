@@ -430,24 +430,22 @@ def test_battery_drain_stops_at_export_floor_net_of_evening_load():
 
 
 def test_battery_drain_floor_uses_the_nights_own_evening_load():
-    # A measured 2500 Wh load with 600 Wh of evening PV leaves the battery
-    # carrying 1900 Wh, in place of the fixed 1350: 6900 − 1900 = 5000 Wh.
+    # A measured 2500 Wh load replaces the fixed 1350: 6900 − 2500 = 4400 Wh.
+    # The whole load counts, even with 600 Wh of evening PV: both drain paths
+    # already credit that PV to the export (discharge = export share + load).
     params = bt.BacktestParams(
         battery_wh=13800.0, export_floor_frac=0.50, evening_load_wh=1350.0,
     )
     row = {**DEC15, "evening_load_wh": 2500.0, "evening_solar_wh": 600.0}
-    assert bt.evening_battery_load_wh(row, params) == pytest.approx(1900.0)
-    assert bt.battery_drain_wh(6000.0, row, 100.0, params) == pytest.approx(5000.0)
+    assert bt.evening_battery_load_wh(row, params) == pytest.approx(2500.0)
+    assert bt.battery_drain_wh(6000.0, row, 100.0, params) == pytest.approx(4400.0)
 
 
-def test_evening_battery_load_never_negative_and_falls_back_when_null():
+def test_evening_battery_load_falls_back_when_null():
     params = bt.BacktestParams(battery_wh=13800.0, evening_load_wh=1350.0)
-    # Evening PV above the load: the battery carries none of it.
-    sunny = {"evening_load_wh": 900.0, "evening_solar_wh": 3161.0}
-    assert bt.evening_battery_load_wh(sunny, params) == 0.0
-    # No measured load (gap, or a pre-1.9.0 dataset): the fixed parameter.
-    assert bt.evening_battery_load_wh({**sunny, "evening_load_wh": None}, params) == 1350.0
-    assert bt.evening_battery_load_wh({"evening_solar_wh": 0.0}, params) == 1350.0
+    # No measured load (a missing hourly bucket): the fixed parameter.
+    assert bt.evening_battery_load_wh({"evening_load_wh": None}, params) == 1350.0
+    assert bt.evening_battery_load_wh({}, params) == 1350.0
 
 
 def test_replay_grid_execution_reproduces_actual_trough():
