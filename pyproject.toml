@@ -21,6 +21,11 @@ tools = [
 # not run on Windows, so install this in its own Linux/WSL venv, not the main one.
 ha = [
     "pytest-homeassistant-custom-component==0.13.375",
+    # The harness leaves habluetooth open-ended (home-assistant-bluetooth asks for
+    # >=4.0), and 10.x dropped the `util.recover_adapter` that the harness patches.
+    # 7.1.2 is what HA 2026.10.4 pins. Move it with the HA release above, and drop
+    # it once that release or the harness constrains habluetooth itself.
+    "habluetooth==7.1.2",
 ]
 
 [tool.setuptools.dynamic]
