@@ -1,8 +1,8 @@
 # Plan: measure the Safe Export target at the battery, not the grid meter
 
 Status (26 Dec 2026): carried out.
-The battery measure went live on the HA box on 26 Dec at about 10:37; the first session on it is at 18:01 that evening, so there is no live evidence yet.
-The decision, shadow evidence and rollback triggers are in `docs/DECISIONS.md` "Export target measured at the battery", and the live chain is in `LIVE_INTEGRATION.md`.
+The battery measure went live on the HA box on 26 Dec at about 10:37; the first session on it ran that evening from 18:01 and stopped at the 50 % floor, 336 Wh short of its 6000 Wh target.
+The decision, shadow and first-session evidence, rollback triggers and rollback steps are in `docs/DECISIONS.md` "Export target measured at the battery", and the live chain is in `LIVE_INTEGRATION.md`.
 The rest of this file is the plan as drafted on 16 Dec and differs from what was built in places.
 
 **Correction (26 Dec) to the safety claim in §8 Q7:** the 50 % stop does not keep the battery measure as safe as that update says.
@@ -101,7 +101,7 @@ Do it in four steps; steps 2 and 4 change behaviour, and each can be undone on i
    Run several sessions with the grid figure still in control.
 4. **Switch.**
    Change only the body of `sensor.grid_export_session_delivered_wh` to the battery figure.
-   Rollback is one template body.
+   Rollback, as built: with no export session running, restore `packages/fronius.yaml` from `packages/fronius.yaml.pre-se-step8-20261226` on the HA box, run `ha core check`, then reload template entities and scripts.
 
 Kept unchanged: the SoC ≤ `grid_export_min_soc` (50 %) stop, the contention guard, the stranded-discharge release, "Notify when charging left blocked", the 6000 Wh clamp in the copy automation, the 5000 W `grid_export_max_power` helper, the sunrise reset, and ZEROCHARGE's 11:00–14:00 use of the inverter mode (the session ends 20:59, so no overlap) **[verified, handoff]**.
 
@@ -299,7 +299,7 @@ Box:
    Keep checking the clip-time figure; it must stay within the step 3 limits with the battery counter in shadow.
 5. Step 4 switch, with the clamp at 6000 Wh (decided).
    Watch each night: battery delivered vs target, grid export, stop reason (target / 50 % guard / time), clip time, overnight trough, any import before 11:00.
-6. Roll back (template body back to grid) if the trough goes below ~15 % on a night the model did not predict, or the counter disagrees with the DC sensor by more than ~10 %.
+6. Roll back (see `docs/DECISIONS.md` for how) if the trough goes below ~15 % on a night the model did not predict, or the counter disagrees with the DC sensor by more than ~10 %.
    Roll back step 2 on its own if a session shows clipping over the limits above (the setpoint control, not the measure, is then at fault).
 7. After ~4 weeks: rerun the fixed backtest and add the live evidence to the DECISIONS entry (§8 Q8).
 
