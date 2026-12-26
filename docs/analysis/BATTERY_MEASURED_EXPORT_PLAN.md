@@ -1,7 +1,15 @@
 # Plan: measure the Safe Export target at the battery, not the grid meter
 
-Status: draft for Jon's review, 16 Dec 2026.
-Nothing here has been built, committed or changed on Home Assistant.
+Status (26 Dec 2026): carried out.
+The battery measure went live on the HA box on 26 Dec at about 10:37; the first session on it is at 18:01 that evening, so there is no live evidence yet.
+The decision, shadow evidence and rollback triggers are in `docs/DECISIONS.md` "Export target measured at the battery", and the live chain is in `LIVE_INTEGRATION.md`.
+The rest of this file is the plan as drafted on 16 Dec and differs from what was built in places.
+
+**Correction (26 Dec) to the safety claim in §8 Q7:** the 50 % stop does not keep the battery measure as safe as that update says.
+The backtest lets the floor account for the whole 18:00–21:00 load before any export, but real exports are front-loaded.
+At P50 over 116 nights from 31 Aug, the battery measure had 2 floor hits and 0.5 kWh imported when the floor sees all of the evening load, 10 and 3.6 kWh when it sees two thirds, and 12 and 5.8 kWh when it sees none (grid measure: 2, 2 and 3 hits).
+This was not simulated minute by minute.
+
 Labels: **[verified]** = read in this repo, its git history, or the 16 Dec box handoff; **[box]** = answered by the read-only HA box session on 16 Dec (§8 Q1–4), with its confidence; **[inferred]** = my reasoning from those facts; **[assumption]** = not checked, needs confirming.
 Updated 16 Dec with the box answers to §8 Q1–4, Jon's decisions on Q5–8, the no-curtailment invariant (§5), the inverter settings read on 16 Dec, and the implementation order (§9).
 
@@ -359,7 +367,7 @@ Update (16 Dec), from a first run of the fixed backtest (#74, merged in #78) on 
 - With a fixed 1.35 kWh evening load before the 50 % stop, the battery measure at P50 had 8 floor hits against 2 for today's grid execution.
 - With each night's measured 18:00–21:00 load instead, it had 2, the same as grid execution, while draining about 30 % more from the battery (278 vs 213 kWh); heavy-load nights such as 13 Dec (4.59 kWh) stop earlier at the floor.
 - At P90 the battery measure had no floor hits but drained less than today's P50 (183 vs 213 kWh).
-- So the measured evening load changes the conclusion: the 50 % stop, not a more cautious confidence level, is what keeps the battery measure safe in this lens.
+- **Superseded on 26 Dec (see the correction at the top):** so the measured evening load changes the conclusion: the 50 % stop, not a more cautious confidence level, is what keeps the battery measure safe in this lens.
   Keep P75 and P90 in the comparison, but do not assume a step down from P50 is needed.
 - The backtest needs the per-night load for this; that is the schema 1.9.0 column in #80, and the comparison should wait for it.
 
