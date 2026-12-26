@@ -409,6 +409,9 @@ The Solcast coefficient in the consumption regression (−0.070291 kWh per kWh S
 
 **Revisit when:** at least one full season of live operation data confirms the violation rate and utilisation, and the solar credit formula can be evaluated against real outcomes rather than held-out historical data.
 
+**See also:** "Export target measured at the battery (execution matches the model)" below.
+It leaves this formula and this status unchanged.
+
 ---
 
 ### Confidence via scaled P95 residual buffer, not a formal quantile model
@@ -645,6 +648,72 @@ That is one night in eight weeks, against a heating model that runs high on aver
 If heating-zone floor hits become regular, the fix is a larger heating buffer, not a P75 switch for the empirical zones.
 
 **Revisit when:** cooling-zone nights become common (that zone has only ~1 summer of training data), the tariff ratio changes materially, or the 50% floor is lowered or removed.
+
+**Note (2026-12-26):** the evidence above was gathered with the target measured at the grid meter.
+With the target measured at the battery (next entry), the 50% floor stops the biggest nights more often.
+P75 on hot nights was tested and rejected: over 69 cooling-zone nights, P50 and P75 had one floor hit each, and P50 netted $15.27 against $12.27.
+Only 5 of those nights have recorded forecasts, so confidence in that comparison is low.
+
+---
+
+### Export target measured at the battery (execution matches the model)
+
+**Decision:** The export chain counts "delivered" at the battery (battery DC discharge minus AC house load, added up over the session), not at the grid meter.
+P50 stays in every zone.
+The 6000 Wh clamp stays, and it now limits battery drain.
+The 50% export floor and the PV protection are unchanged.
+The model, the coefficients and the integration code do not change.
+**Status:** Locked.
+No live session had run on it when this was written.
+**Date:** 2026-12-26 (live on the HA box at about 10:37; the first session on it is 18:01 that evening)
+
+**Rationale:** The model sizes `safe_export` as battery energy, but the grid meter let evening PV fill part of the target, so the battery gave less than the model planned.
+Measuring at the battery makes what the battery does match what the model plans, as a base for refining the model over time.
+
+This is not a money saver.
+The extra income is small, about $8 over 116 nights in the worst case, and battery wear at the 2026-09-14 estimate roughly cancels it.
+
+**What it changes:**
+
+- It exports more on sunny evenings, much as an evening solar credit would, but with measured solar instead of a forecast.
+  The locked "no solar credit" decision is about the formula, which is unchanged.
+- The live safety record since September was helped by evening solar topping up the battery, so it does not carry over automatically.
+- The 6000 Wh clamp now caps battery drain, which is less conservative than capping grid export by the amount of the evening PV.
+- The battery must never discharge for export while the inverter is curtailing PV.
+  The chain enforces this by capping the discharge setpoint to the inverter's AC headroom, backing off when the inverter is at its AC limit, and stopping discharge while grid voltage or frequency could cut inverter output (see `docs/analysis/LIVE_INTEGRATION.md`).
+  This limits how long clipping can last; it does not rule out a brief episode.
+
+**Shadow evidence** (the counter running alongside the grid measure, nine sessions, 16–20 and 22–25 Dec 2026):
+
+- For 17–25 Dec the counter closed against meter − PV + losses within 4.2%.
+  On 22 Dec, a 20-minute session near zero, it was 7 Wh out.
+- Over the same dates it was within 0.3% of the inverter's battery discharge counter.
+- 16 Dec was verified separately to within 0.1%.
+- The clip back-off fired for the first time on 24 Dec and worked, with 20 seconds of clipping.
+- A mid-session Home Assistant restart has not been tested on the live version.
+
+**The 50% floor in the backtest is optimistic.**
+The backtest lets the floor account for the whole 18:00–21:00 house load before any export, but real exports are front-loaded, so much of that load has not happened when the floor is checked.
+Its "same floor hits as the grid measure" result therefore does not hold up.
+Evenings from 31 Aug 2026 (116 nights) at P50:
+
+| Evening load the floor sees | Battery measure floor hits | Battery measure kWh imported | Grid measure floor hits |
+| --------------------------- | -------------------------- | ---------------------------- | ----------------------- |
+| All                         | 2                          | 0.5                          | 2                       |
+| Two thirds                  | 10                         | 3.6                          | 2                       |
+| None                        | 12                         | 5.8                          | 3                       |
+
+This was not simulated minute by minute.
+
+**Roll back** (put `sensor.grid_export_session_delivered_wh` back on the meter figure) on any of:
+
+- the counter's battery discharge more than about 10% from the inverter's battery discharge counter;
+- more than 2 minutes of clipping in a session;
+- the battery running well below what the model implied on a night when use was close to forecast.
+
+One night at the 10% floor is not a trigger by itself.
+
+**Revisit when:** about 4 weeks of live sessions exist; add them and a rerun backtest here.
 
 ---
 

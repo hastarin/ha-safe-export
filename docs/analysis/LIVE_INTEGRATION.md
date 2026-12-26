@@ -50,17 +50,38 @@ It publishes a result; a chain of HA helpers, automations, and scripts decides w
 3. **`automation.grid_export_start_at_scheduled_time`** fires at the time stored in
    `input_datetime.grid_export_start_time` (currently 18:01) and calls `script.grid_export_start`
    **only if** target > 0, SoC is above the min, and the end time is still in the future.
-4. **`script.grid_export_start`** snapshots the meter reading, sets the battery to
-   "Discharge to Grid", and turns **`input_boolean.grid_export_active`** on.
-5. While active: **`automation.grid_export_recompute_every_minute`** (gated on `active`)
-   updates the target; **`automation.grid_export_stop_early_when_target_hit`** watches for
-   delivered Wh ≥ target; **`automation.grid_export_end_at_scheduled_time`** calls
-   `script.grid_export_stop` at the end time.
-6. **`script.grid_export_stop`** zeroes grid-discharge power, returns the battery to "Auto",
-   and turns `input_boolean.grid_export_active` off.
+4. **`script.grid_export_start`** checks the target, SoC and end time again, and does not start if the inverter is held in a mode other than auto or discharge.
+   It then snapshots the meter reading, turns **`input_boolean.grid_export_active`** on, sets the battery to "Discharge to Grid" and runs `script.grid_export_recompute`.
+5. While active, three automations run the session:
+   - **`automation.grid_export_recompute_every_minute`** calls `script.grid_export_recompute` each minute, and also when inverter AC output stays above 5000 W for 10 s or `binary_sensor.grid_export_grid_stress` changes.
+     The script stops the session at the SoC floor, the target or the end time.
+     Otherwise it sets the discharge power from the remaining Wh and time plus house load, limited by `input_number.grid_export_max_power`, the inverter's AC headroom above current PV (less 250 W), a back-off when AC output is within 50 W of its limit, and 0 during grid stress.
+   - **`automation.grid_export_stop_early_when_target_hit`** stops when `sensor.grid_export_session_delivered_wh` ≥ target.
+   - **`automation.grid_export_end_at_scheduled_time`** calls `script.grid_export_stop` at the end time.
+6. **`script.grid_export_stop`** turns `input_boolean.grid_export_active` off, zeroes grid-discharge power, returns the battery to "Auto" if it is discharging, reports the delivered (battery) and grid-meter figures with the target, and zeroes the target.
+
+### What "delivered" means (since 2026-12-26)
+
+| Entity                                             | Meaning                                                                 |
+| -------------------------------------------------- | ----------------------------------------------------------------------- |
+| `sensor.grid_export_session_delivered_wh`          | What the chain compares with the target: the battery figure             |
+| `sensor.grid_export_shadow_battery_delivered_wh`   | The counter: battery discharge minus house load over the session        |
+| `sensor.grid_export_session_meter_wh`              | Grid-meter export over the session, for comparison                      |
+| `sensor.grid_export_session_clipped_minutes`       | Time the inverter spent at its AC limit during the session              |
+
+The counter keeps counting through Home Assistant restarts and data gaps, and the previous session's figure is ignored at the start of a new one.
+If the counter is unusable, the delivered figure falls back to the grid meter.
+If the counter is negative, the delivered figure is held at 0.
+The model and the reasoning are in `DECISIONS.md` "Export target measured at the battery".
 
 ### Gotchas in the chain
 
+- **The counter's entity ID still says `shadow`,** but it now controls the session.
+- **The delivered figure can be the meter figure.** The fallback keeps a session running, so compare the two figures in the stop message.
+- **The counter is net of house load.** To check it against the inverter's battery discharge counter, use its `battery_wh` attribute, not its state.
+- **A mid-session Home Assistant restart has not been tested** on the battery measure.
+- **The 50% floor does not allow for evening load still to come,** so a session can end at the floor and the house load then takes the battery lower.
+- **Never discharge for export while the inverter is curtailing PV.** Keep the headroom cap, back-off and grid stress gate if the chain is edited, whichever figure controls the session.
 - **`input_boolean.grid_export_active` is a session-state flag, NOT an enable switch.** It is
   on only _while a session is running_. Seeing it "off" in the database says nothing about
   whether sessions ran — only that none was active at that sample.
