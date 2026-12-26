@@ -79,8 +79,13 @@ That release needs Python 3.14 and does not run on Windows, so use Linux or WSL 
 ```bash
 uv venv ~/.venvs/ha-safe-export --python 3.14
 VIRTUAL_ENV=~/.venvs/ha-safe-export uv pip install -e ".[ha]"
+CONSTRAINTS=$(~/.venvs/ha-safe-export/bin/python -c 'import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).with_name("package_constraints.txt"))')
+VIRTUAL_ENV=~/.venvs/ha-safe-export uv pip install -e ".[ha]" -c "$CONSTRAINTS"
 ~/.venvs/ha-safe-export/bin/python -m pytest tests_ha
 ```
+
+The second install holds dependencies to the versions that Home Assistant release ships, as CI does.
+Run both again after the harness version changes.
 
 In the main project venv `pytest tests_ha` skips every module.
 CI runs these tests in their own job.
