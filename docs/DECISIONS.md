@@ -664,8 +664,8 @@ The 6000 Wh clamp stays, and it now limits battery drain.
 The 50% export floor and the PV protection are unchanged.
 The model, the coefficients and the integration code do not change.
 **Status:** Locked.
-No live session had run on it when this was written.
-**Date:** 2026-12-26 (live on the HA box at about 10:37; the first session on it is 18:01 that evening)
+One live session had run on it at the last update (26 Dec, below).
+**Date:** 2026-12-26 (live on the HA box at about 10:37; the first session on it ran at 18:01 that evening)
 
 **Rationale:** The model sizes `safe_export` as battery energy, but the grid meter let evening PV fill part of the target, so the battery gave less than the model planned.
 Measuring at the battery makes what the battery does match what the model plans, as a base for refining the model over time.
@@ -692,6 +692,21 @@ The extra income is small, about $8 over 116 nights in the worst case, and batte
 - The clip back-off fired for the first time on 24 Dec and worked, with 20 seconds of clipping.
 - A mid-session Home Assistant restart has not been tested on the live version.
 
+**First live session** (26 Dec 2026):
+
+- The delivered figure reset to 0 at 18:01:00 and the session kept running.
+- The target was 6000 Wh (P50 6441, capped).
+  The battery delivered 5663.8 Wh, with 6394 Wh at the grid meter.
+- It stopped at 20:49:00 at the 50% battery floor, 336 Wh short of the target.
+- Accuracy: check A +1.1%, check B +0.2%.
+  There were no negative, missing or decreasing readings, and no fallback to the meter after the start.
+- There were no clipped minutes and no grid stress, and the clip back-off did not fire.
+- The overnight low was 24.0%, so the 10% floor was not reached.
+  Grid import from 21:00 to 07:00 was 0.012 kWh.
+
+The limits of this evidence: it is one session, and house use ran below forecast, so it was not a hard test of the 10% floor.
+A Home Assistant restart during a session is still untested.
+
 **The 50% floor in the backtest is optimistic.**
 The backtest lets the floor account for the whole 18:00–21:00 house load before any export, but real exports are front-loaded, so much of that load has not happened when the floor is checked.
 Its "same floor hits as the grid measure" result therefore does not hold up.
@@ -705,7 +720,7 @@ Evenings from 31 Aug 2026 (116 nights) at P50:
 
 This was not simulated minute by minute.
 
-**Roll back** (put `sensor.grid_export_session_delivered_wh` back on the meter figure) on any of:
+**Roll back** on any of:
 
 - the counter's battery discharge more than about 10% from the inverter's battery discharge counter;
 - more than 2 minutes of clipping in a session;
@@ -713,7 +728,10 @@ This was not simulated minute by minute.
 
 One night at the 10% floor is not a trigger by itself.
 
-**Revisit when:** about 4 weeks of live sessions exist; add them and a rerun backtest here.
+**How to roll back:** with no export session running, restore `packages/fronius.yaml` from `packages/fronius.yaml.pre-se-step8-20261226` on the HA box, run `ha core check`, then reload template entities and scripts.
+More than the delivered sensor changed with the switch, so changing that sensor alone is not a rollback.
+
+**Revisit when:** about 4 weeks of live sessions exist; add them all and a rerun backtest here.
 
 ---
 
