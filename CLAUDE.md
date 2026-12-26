@@ -189,6 +189,7 @@ Retrain with `tools/retrain.py` (needs the `tools` extra — `pip install -e ".[
 
 Sync between `config.yaml`/`tests/conftest.py`, `coefficients.json` and the bundled `model.py` is enforced by `tests/test_sync.py`.
 The integration's own tests live in `tests_ha/` and need the `ha` extra in a separate Python 3.14 Linux/WSL venv (Home Assistant does not run on Windows); `pytest tests_ha` skips in the main venv.
+Install it in two steps, the second against Home Assistant's own `package_constraints.txt` (commands in `custom_components/safe_export/README.md` "Tests").
 
 **Redeploy after editing these:** changing the integration in the repo does NOT update what is running.
 Bump the integration version, publish a release, install the update from the Marketplace and restart Home Assistant (see "Version bumping" above).

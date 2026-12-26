@@ -57,7 +57,12 @@ jobs:
           python-version: "3.14"
 
       - name: Install dependencies
-        run: pip install -e ".[ha]"
+        # Two installs: the first brings in the Home Assistant release the harness
+        # pins, the second holds dependencies to the versions that release ships
+        # in its own package_constraints.txt.
+        run: |
+          pip install -e ".[ha]"
+          pip install -e ".[ha]" -c "$(python -c 'import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).with_name("package_constraints.txt"))')"
 
       - name: Test integration
         run: pytest tests_ha
